@@ -4,9 +4,23 @@
 package metrics
 
 import (
+	"fmt"
+	"os"
 	"sync"
 	"time"
 )
+
+// panicLogFn records recovered metrics panics so bugs are never silently lost.
+// Package-level var for testability.
+var panicLogFn = func(op string, r any) {
+	fmt.Fprintf(os.Stderr, "drup: metrics panic in %s: %v\n", op, r)
+}
+
+func recoverMetric(op string) {
+	if r := recover(); r != nil {
+		panicLogFn(op, r)
+	}
+}
 
 // Metrics is the snapshot of pipeline execution metrics.
 type Metrics struct {
@@ -45,7 +59,7 @@ func Default() *Collector {
 
 // PipelineStart records the pipeline start time.
 func (c *Collector) PipelineStart() {
-	defer func() { recover() }()
+	defer recoverMetric("PipelineStart")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.pipelineStart = time.Now()
@@ -55,7 +69,7 @@ func (c *Collector) PipelineStart() {
 
 // StageStart records the start of a named stage.
 func (c *Collector) StageStart(name string) {
-	defer func() { recover() }()
+	defer recoverMetric("StageStart")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stageStarts == nil {
@@ -66,7 +80,7 @@ func (c *Collector) StageStart(name string) {
 
 // StageEnd records the end of a named stage and computes its duration.
 func (c *Collector) StageEnd(name string) {
-	defer func() { recover() }()
+	defer recoverMetric("StageEnd")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	start, ok := c.stageStarts[name]
@@ -83,7 +97,7 @@ func (c *Collector) StageEnd(name string) {
 
 // RecordCommand increments the commands executed counter.
 func (c *Collector) RecordCommand() {
-	defer func() { recover() }()
+	defer recoverMetric("RecordCommand")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.commands++
@@ -91,7 +105,7 @@ func (c *Collector) RecordCommand() {
 
 // RecordRetry increments the retry counter.
 func (c *Collector) RecordRetry() {
-	defer func() { recover() }()
+	defer recoverMetric("RecordRetry")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.retries++
@@ -99,7 +113,7 @@ func (c *Collector) RecordRetry() {
 
 // RecordFileModification increments the files modified counter.
 func (c *Collector) RecordFileModification() {
-	defer func() { recover() }()
+	defer recoverMetric("RecordFileModification")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.files++
@@ -107,7 +121,7 @@ func (c *Collector) RecordFileModification() {
 
 // RecordIntervention increments the human interventions counter.
 func (c *Collector) RecordIntervention() {
-	defer func() { recover() }()
+	defer recoverMetric("RecordIntervention")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.interventions++
@@ -115,7 +129,7 @@ func (c *Collector) RecordIntervention() {
 
 // Snapshot returns a point-in-time copy of the collected metrics.
 func (c *Collector) Snapshot() Metrics {
-	defer func() { recover() }()
+	defer recoverMetric("Snapshot")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 

@@ -415,9 +415,9 @@ func TestModuleInfo_FetchesMetadata(t *testing.T) {
 	HTTPClient = srv.Client()
 	defer func() { HTTPClient = orig }()
 
-	origNode := moduleNodeURL
-	moduleNodeURL = srv.URL + "/api-d7/node.json?name=%s"
-	defer func() { moduleNodeURL = origNode }()
+	origNode := APID7BaseURL
+	APID7BaseURL = srv.URL + "/api-d7/node.json?name=%s"
+	defer func() { APID7BaseURL = origNode }()
 
 	origHist := releaseHistoryVersionURL
 	releaseHistoryVersionURL = srv.URL + "/release-history/%s/%s"
@@ -451,9 +451,9 @@ func TestModuleInfo_NotFound(t *testing.T) {
 	HTTPClient = srv.Client()
 	defer func() { HTTPClient = orig }()
 
-	origNode := moduleNodeURL
-	moduleNodeURL = srv.URL + "/api-d7/node.json?name=%s"
-	defer func() { moduleNodeURL = origNode }()
+	origNode := APID7BaseURL
+	APID7BaseURL = srv.URL + "/api-d7/node.json?name=%s"
+	defer func() { APID7BaseURL = origNode }()
 
 	_, err := ModuleInfo("nonexistent_module")
 	if err == nil {

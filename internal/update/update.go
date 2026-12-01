@@ -28,12 +28,59 @@ type githubAsset struct {
 	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
+const maxMetadataResponseBytes = 10 << 20 // 10 MiB cap for release JSON / checksums.txt
+
+// retryBaseDelay controls backoff between transient HTTP retries.
+// Package-level var for testability.
+var retryBaseDelay = 250 * time.Millisecond
+
+func isRetryableStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusInternalServerError,
+		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// httpGetWithRetry performs a GET with bounded exponential backoff on
+// transient transport errors and 429/5xx responses.
+func httpGetWithRetry(url string) (*http.Response, error) {
+	const maxAttempts = 3
+	var lastErr error
+	var lastStatus int
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		resp, err := httpClient.Get(url)
+		if err != nil {
+			lastErr = err
+			if attempt < maxAttempts {
+				time.Sleep(retryBaseDelay * time.Duration(1<<(attempt-1)))
+				continue
+			}
+			return nil, lastErr
+		}
+		if !isRetryableStatus(resp.StatusCode) {
+			return resp, nil
+		}
+		lastStatus = resp.StatusCode
+		_ = resp.Body.Close()
+		if attempt < maxAttempts {
+			time.Sleep(retryBaseDelay * time.Duration(1<<(attempt-1)))
+		}
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return &http.Response{StatusCode: lastStatus, Body: http.NoBody}, nil
+}
+
 // CheckLatest checks GitHub Releases for the latest version.
 // goos/goarch determine which asset to select (e.g. "linux", "amd64").
 // Returns version (without "v" prefix), asset download URL, and error.
 func CheckLatest(owner, repo, goos, goarch string) (version, assetURL string, err error) {
 	url := fmt.Sprintf(releasesURL, owner, repo)
-	resp, err := httpClient.Get(url)
+	resp, err := httpGetWithRetry(url)
 	if err != nil {
 		return "", "", fmt.Errorf("fetch releases: %w", err)
 	}
@@ -43,7 +90,7 @@ func CheckLatest(owner, repo, goos, goarch string) (version, assetURL string, er
 		return "", "", fmt.Errorf("GitHub API: HTTP %d", resp.StatusCode)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMetadataResponseBytes))
 	if err != nil {
 		return "", "", fmt.Errorf("read response: %w", err)
 	}

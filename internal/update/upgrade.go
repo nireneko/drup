@@ -113,7 +113,7 @@ func Download(assetURL, checksumURL, archiveName, archivePath string) error {
 
 // fetchChecksums downloads checksums.txt from url and returns its content.
 func fetchChecksums(url string) (string, error) {
-	resp, err := httpClient.Get(url)
+	resp, err := httpGetWithRetry(url)
 	if err != nil {
 		return "", fmt.Errorf("fetch checksums.txt: %w", err)
 	}
@@ -123,7 +123,7 @@ func fetchChecksums(url string) (string, error) {
 		return "", fmt.Errorf("checksums.txt: HTTP %d", resp.StatusCode)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMetadataResponseBytes))
 	if err != nil {
 		return "", fmt.Errorf("read checksums.txt: %w", err)
 	}

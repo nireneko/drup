@@ -2,6 +2,7 @@ package drupalorg
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -32,21 +33,34 @@ func SetHTTPClientForTest(c *http.Client) func() {
 // 3 attempts max, 500ms base exponential backoff.
 // Retryable: 412, 429, 500, 502, 503, 504, and transport errors.
 func doWithRetry(fn func() (*http.Response, error)) (*http.Response, error) {
+	return doWithRetryCtx(context.Background(), fn)
+}
+
+func doWithRetryCtx(ctx context.Context, fn func() (*http.Response, error)) (*http.Response, error) {
 	const maxAttempts = 3
 	const baseDelay = 500 * time.Millisecond
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	var lastErr error
 	lastStatus := 0
 	lastBody := ""
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		resp, err := fn()
 		if err != nil {
 			lastErr = err
 			if attempt < maxAttempts {
 				delay := baseDelay * time.Duration(1<<(attempt-1))
 				log.Printf("drupalorg: attempt %d failed: %v, retrying in %v", attempt, err, delay)
-				time.Sleep(delay)
+				if err := sleepCtx(ctx, delay); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			return nil, lastErr
@@ -67,7 +81,9 @@ func doWithRetry(fn func() (*http.Response, error)) (*http.Response, error) {
 		if attempt < maxAttempts {
 			delay := baseDelay * time.Duration(1<<(attempt-1))
 			log.Printf("drupalorg: attempt %d got HTTP %d, retrying in %v", attempt, resp.StatusCode, delay)
-			time.Sleep(delay)
+			if err := sleepCtx(ctx, delay); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -78,6 +94,17 @@ func doWithRetry(fn func() (*http.Response, error)) (*http.Response, error) {
 		return nil, fmt.Errorf("all %d attempts exhausted, last response HTTP %d: %s", maxAttempts, lastStatus, lastBody)
 	}
 	return nil, fmt.Errorf("all %d attempts exhausted", maxAttempts)
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // isRetryableStatus returns true for HTTP status codes that should trigger a retry.
@@ -913,11 +940,6 @@ type maintainer struct {
 	Name string `json:"name"`
 }
 
-// moduleNodeURL is the template for api-d7 node lookup by name.
-// The api-d7 endpoint rejects a "name" filter with HTTP 412; projects are
-// addressed by their machine name.
-var moduleNodeURL = "https://www.drupal.org/api-d7/node.json?field_project_machine_name=%s"
-
 // ModuleInfo fetches module metadata from Drupal.org.
 func ModuleInfo(module string) (*ModuleMetadata, error) {
 	meta := &ModuleMetadata{
@@ -925,8 +947,8 @@ func ModuleInfo(module string) (*ModuleMetadata, error) {
 		Maintainers: []string{},
 	}
 
-	// Fetch node data.
-	url := fmt.Sprintf(moduleNodeURL, module)
+	// Fetch node data using the unified api-d7 template.
+	url := fmt.Sprintf(APID7BaseURL, module)
 	resp, err := doWithRetry(func() (*http.Response, error) {
 		return HTTPClient.Get(url)
 	})

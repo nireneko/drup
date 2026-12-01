@@ -176,3 +176,20 @@ func TestMetrics_JSONFields(t *testing.T) {
 		t.Errorf("Interventions = %d, want 1", snap.Interventions)
 	}
 }
+
+func TestCollector_RecoveredPanicIsLogged(t *testing.T) {
+	orig := panicLogFn
+	defer func() { panicLogFn = orig }()
+
+	var loggedOp string
+	panicLogFn = func(op string, _ any) {
+		loggedOp = op
+	}
+
+	var nilCollector *Collector
+	nilCollector.RecordCommand()
+
+	if loggedOp != "RecordCommand" {
+		t.Fatalf("loggedOp = %q, want %q", loggedOp, "RecordCommand")
+	}
+}

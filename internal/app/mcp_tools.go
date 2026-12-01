@@ -1612,8 +1612,13 @@ func realHandlePatchRollback(args json.RawMessage) (json.RawMessage, error) {
 		composerMap["extra"] = newExtra
 	}
 
-	updatedComposer, _ := json.MarshalIndent(composerMap, "", "    ")
-	os.WriteFile(composerPath, updatedComposer, 0o644)
+	updatedComposer, err := json.MarshalIndent(composerMap, "", "    ")
+	if err != nil {
+		return nil, fmt.Errorf("encode updated composer.json: %w", err)
+	}
+	if err := os.WriteFile(composerPath, updatedComposer, 0o644); err != nil {
+		return nil, fmt.Errorf("write updated composer.json: %w", err)
+	}
 
 	// Step 3: composer update for the package.
 	detection, _ := defaultEnvDetector.Detect(params.ProjectPath, false)

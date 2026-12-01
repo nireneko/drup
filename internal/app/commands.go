@@ -877,8 +877,12 @@ func hasComposerPackage(composerData []byte, pkg string) bool {
 // resolution, so the project is never left with constraints its lock cannot
 // satisfy.
 func restoreComposerJSON(composerPath, backupPath string) {
-	if data, err := os.ReadFile(backupPath); err == nil {
-		_ = os.WriteFile(composerPath, data, 0o644)
+	data, err := os.ReadFile(backupPath)
+	if err != nil {
+		return
+	}
+	if err := os.WriteFile(composerPath, data, 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "drup: warning: failed to restore %s from %s: %v\n", composerPath, backupPath, err)
 	}
 }
 
@@ -1538,7 +1542,9 @@ func RunUpgradeCore(args []string) error {
 
 	// Create backup (kept on failure for rollback, removed on success).
 	backupPath := composerPath + ".bak"
-	os.WriteFile(backupPath, composerData, 0o644)
+	if err := os.WriteFile(backupPath, composerData, 0o644); err != nil {
+		return fmt.Errorf("write composer.json backup: %w", err)
+	}
 
 	// Authorize the composer plugins the new major pulls in. Drupal 11 brings
 	// Symfony 7, whose symfony/runtime is a plugin: resolution succeeds and

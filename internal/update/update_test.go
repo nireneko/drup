@@ -125,3 +125,41 @@ func TestCheckLatest_PlatformFilter(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckLatest_RetriesTransientServerError(t *testing.T) {
+	origDelay := retryBaseDelay
+	retryBaseDelay = 0
+	defer func() { retryBaseDelay = origDelay }()
+
+	attempts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if attempts == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tag_name":"v1.2.3","assets":[{"name":"drup_1.2.3_linux_amd64.tar.gz","browser_download_url":"https://example.com/drup.tar.gz"}]}`))
+	}))
+	defer srv.Close()
+
+	origURL := releasesURL
+	origClient := httpClient
+	releasesURL = srv.URL + "/%s/%s"
+	httpClient = srv.Client()
+	defer func() {
+		releasesURL = origURL
+		httpClient = origClient
+	}()
+
+	ver, assetURL, err := CheckLatest("owner", "repo", "linux", "amd64")
+	if err != nil {
+		t.Fatalf("CheckLatest failed after transient 503: %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2", attempts)
+	}
+	if ver != "1.2.3" || assetURL != "https://example.com/drup.tar.gz" {
+		t.Fatalf("got (%q, %q), want (1.2.3, https://example.com/drup.tar.gz)", ver, assetURL)
+	}
+}
