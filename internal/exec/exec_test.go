@@ -392,3 +392,73 @@ func TestRunCtx_RespectsOverriddenRun(t *testing.T) {
 		t.Errorf("stdout=%q exitCode=%d, want mocked result to flow through RunCtx", stdout, exitCode)
 	}
 }
+
+func TestRunCtx_TimeoutDoesNotKillConcurrentSibling(t *testing.T) {
+	// Start Call A first so its PID snapshot predates Call B.
+	aDone := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		_, _, _, err := RunCtx(ctx, "sleep", "30")
+		aDone <- err
+	}()
+
+	// Give Call A time to start and snapshot before Call B spawns.
+	time.Sleep(50 * time.Millisecond)
+
+	bCtx, bCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer bCancel()
+	stdout, _, exitCode, bErr := RunCtx(bCtx, "sh", "-c", "sleep 0.4; echo alive")
+
+	aErr := <-aDone
+	if !errors.Is(aErr, context.DeadlineExceeded) {
+		t.Fatalf("call A err = %v, want context.DeadlineExceeded", aErr)
+	}
+	if bErr != nil || exitCode != 0 || stdout != "alive\n" {
+		t.Fatalf("sibling call B was killed or failed: stdout=%q exitCode=%d err=%v", stdout, exitCode, bErr)
+	}
+}
+
+func TestRunCtx_EscalatesToSIGKILLWhenChildIgnoresSIGTERM(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, _, exitCode, err := RunCtx(ctx, "sh", "-c", "trap '' TERM; sleep 30")
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	if exitCode != -1 {
+		t.Errorf("exitCode = %d, want -1", exitCode)
+	}
+	if elapsed > 3*time.Second {
+		t.Errorf("took %v, expected SIGKILL escalation within ~1s", elapsed)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		runningMu.Lock()
+		n := len(running)
+		runningMu.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("SIGTERM-ignoring child remained tracked after timeout")
+}
+
+func TestRunWithEnvInputCtx_UsesProcessGroupAndBoundsTimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	_, _, exitCode, err := RunWithEnvInputCtx(ctx, nil, strings.NewReader("hello"), "sleep", "30")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	if exitCode != -1 {
+		t.Errorf("exitCode = %d, want -1", exitCode)
+	}
+}

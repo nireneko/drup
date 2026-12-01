@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"reflect"
 	"sync"
 	"syscall"
+	"time"
 )
+
+const defaultKillGrace = 250 * time.Millisecond
 
 // running tracks live child processes so they can be terminated with the
 // process that spawned them. Without this, killing drup (a timeout, Ctrl-C, an
@@ -61,30 +65,49 @@ type commandRunner interface {
 	Output() (stdout, stderr string, exitCode int, err error)
 }
 
+func defaultExecCommandInDir(dir, cmd string, args ...string) commandRunner {
+	return newRealCmd(context.Background(), dir, nil, cmd, args...)
+}
+
+func defaultExecCommand(cmd string, args ...string) commandRunner {
+	return newRealCmd(context.Background(), "", nil, cmd, args...)
+}
+
 // execCommandInDir builds a runner whose working directory is dir. Container
 // CLIs resolve the project from the current directory, so a command issued
 // from anywhere else fails or, worse, acts on the wrong project.
-var execCommandInDir = func(dir, cmd string, args ...string) commandRunner {
-	c := exec.Command(cmd, args...)
-	c.Dir = dir
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	return &realCmd{cmd: c}
-}
+var execCommandInDir = defaultExecCommandInDir
 
 // execCommand creates a commandRunner. Package-level var for test overrides.
-var execCommand = func(cmd string, args ...string) commandRunner {
+var execCommand = defaultExecCommand
+
+func newRealCmd(ctx context.Context, dir string, stdin io.Reader, cmd string, args ...string) *realCmd {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	c := exec.Command(cmd, args...)
+	c.Dir = dir
+	c.Stdin = stdin
 	// Own process group: lets the whole tree be signalled at once.
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	return &realCmd{cmd: c}
+	return &realCmd{cmd: c, ctx: ctx}
 }
 
 // realCmd wraps exec.Cmd to implement commandRunner.
 type realCmd struct {
 	cmd *exec.Cmd
+	ctx context.Context
 }
 
 func (r *realCmd) Output() (stdout, stderr string, exitCode int, err error) {
+	ctx := r.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", "", -1, fmt.Errorf("command timed out: %w", err)
+	}
+
 	var stdoutBuf, stderrBuf bytes.Buffer
 	r.cmd.Stdout = &stdoutBuf
 	r.cmd.Stderr = &stderrBuf
@@ -93,8 +116,44 @@ func (r *realCmd) Output() (stdout, stderr string, exitCode int, err error) {
 		return "", "", -1, err
 	}
 	trackProcess(r.cmd)
+
+	pid := r.cmd.Process.Pid
+	waitDone := make(chan struct{})
+	var watchDone chan struct{}
+	if ctx.Done() != nil {
+		watchDone = make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			select {
+			case <-waitDone:
+				return
+			case <-ctx.Done():
+				// Signal only this command's process group, then escalate to
+				// SIGKILL if the group ignores SIGTERM.
+				_ = syscall.Kill(-pid, syscall.SIGTERM)
+				timer := time.NewTimer(defaultKillGrace)
+				defer timer.Stop()
+				select {
+				case <-waitDone:
+					return
+				case <-timer.C:
+					_ = syscall.Kill(-pid, syscall.SIGKILL)
+				}
+			}
+		}()
+	}
+
 	err = r.cmd.Wait()
+	close(waitDone)
 	untrackProcess(r.cmd)
+	if watchDone != nil {
+		<-watchDone
+	}
+
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", "", -1, fmt.Errorf("command timed out: %w", ctxErr)
+	}
+
 	stdout = stdoutBuf.String()
 	stderr = stderrBuf.String()
 
@@ -108,23 +167,15 @@ func (r *realCmd) Output() (stdout, stderr string, exitCode int, err error) {
 	return stdout, stderr, 0, nil
 }
 
-// Run executes cmd with args and returns stdout, stderr, exit code, and error.
-// A non-zero exit code is NOT an error — it's returned in exitCode.
-// An error is only returned if the command cannot be started (e.g., not found).
-// Package-level var for test overrides.
-var Run = func(cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
+func sameFunc(a, b any) bool {
+	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
+}
+
+func defaultRun(cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
 	return execCommand(cmd, args...).Output()
 }
 
-// RunWithEnv prepends prefix tokens to cmd and runs it from dir.
-// Example: RunWithEnv("/srv/site", []string{"ddev", "exec"}, "composer", "require", "pkg")
-// executes: ddev exec composer require pkg, with /srv/site as the working
-// directory. The directory is explicit because container CLIs resolve the
-// project from it, and drup is usually driven by an MCP server whose own
-// working directory has nothing to do with the project. An empty dir inherits
-// the process working directory.
-// Package-level var for test overrides.
-var RunWithEnv = func(dir string, prefix []string, cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
+func defaultRunWithEnv(dir string, prefix []string, cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
 	fullArgs := make([]string, 0, len(prefix)+1+len(args))
 	fullArgs = append(fullArgs, prefix...)
 	fullArgs = append(fullArgs, cmd)
@@ -136,113 +187,94 @@ var RunWithEnv = func(dir string, prefix []string, cmd string, args ...string) (
 	return execCommandInDir(dir, name, rest...).Output()
 }
 
-// RunWithEnvInput executes a command with stdin without invoking a shell.
-var RunWithEnvInput = func(prefix []string, input io.Reader, cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
-	fullArgs := append(append([]string{}, prefix...), cmd)
+func defaultRunWithEnvInput(prefix []string, input io.Reader, cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
+	fullArgs := make([]string, 0, len(prefix)+1+len(args))
+	fullArgs = append(fullArgs, prefix...)
+	fullArgs = append(fullArgs, cmd)
 	fullArgs = append(fullArgs, args...)
-	r := &realCmd{cmd: exec.Command(fullArgs[0], fullArgs[1:]...)}
-	r.cmd.Stdin = input
-	return r.Output()
+	return newRealCmd(context.Background(), "", input, fullArgs[0], fullArgs[1:]...).Output()
 }
 
-// --- Bounded (context-aware) siblings ---
-//
-// A stuck drush or composer call previously blocked its caller forever —
-// there was no way to bound Run/RunWithEnv/RunWithEnvInput by a deadline.
-// RunCtx, RunWithEnvCtx, and RunWithEnvInputCtx race the underlying call
-// against ctx: if ctx is done first, whatever process the call just spawned
-// is identified via the existing process-group tracking (trackProcess /
-// untrackProcess / the running map) and sent SIGTERM, exactly like
-// KillChildren does on shutdown — but scoped to only the process this call
-// started, so a deadline on one call never touches an unrelated concurrent
-// one. The function then returns a timeout error immediately instead of
-// waiting for the (now-signalled) process to actually exit.
-//
-// Each *Ctx function calls through the corresponding package-level var
-// (Run, RunWithEnv, RunWithEnvInput) rather than reimplementing execution,
-// so existing test overrides of those vars keep working unchanged for
-// callers that switch to the Ctx sibling.
+// Run executes cmd with args and returns stdout, stderr, exit code, and error.
+// A non-zero exit code is NOT an error — it's returned in exitCode.
+// An error is only returned if the command cannot be started (e.g., not found).
+// Package-level var for test overrides.
+var Run = defaultRun
 
-// snapshotRunningPIDs returns the pids currently tracked as running child
-// processes, used as a "before" baseline to identify which new process a
-// bounded call spawns.
-func snapshotRunningPIDs() map[int]bool {
-	runningMu.Lock()
-	defer runningMu.Unlock()
-	pids := make(map[int]bool, len(running))
-	for pid := range running {
-		pids[pid] = true
-	}
-	return pids
-}
+// RunWithEnv prepends prefix tokens to cmd and runs it from dir.
+// Example: RunWithEnv("/srv/site", []string{"ddev", "exec"}, "composer", "require", "pkg")
+// executes: ddev exec composer require pkg, with /srv/site as the working
+// directory. The directory is explicit because container CLIs resolve the
+// project from it, and drup is usually driven by an MCP server whose own
+// working directory has nothing to do with the project. An empty dir inherits
+// the process working directory.
+// Package-level var for test overrides.
+var RunWithEnv = defaultRunWithEnv
 
-// killNewProcessGroups sends SIGTERM to the process group of every tracked
-// pid that was not present in before.
-func killNewProcessGroups(before map[int]bool) {
-	runningMu.Lock()
-	var toKill []int
-	for pid := range running {
-		if !before[pid] {
-			toKill = append(toKill, pid)
-		}
-	}
-	runningMu.Unlock()
-	for _, pid := range toKill {
-		// Negative pid signals the whole process group, mirroring KillChildren.
-		_ = syscall.Kill(-pid, syscall.SIGTERM)
-	}
-}
+// RunWithEnvInput executes a command with stdin without invoking a shell.
+var RunWithEnvInput = defaultRunWithEnvInput
 
 // boundedResult carries a (stdout, stderr, exitCode, err) tuple across the
-// goroutine boundary in runBounded.
+// goroutine boundary when running a test-overridden function var under a ctx.
 type boundedResult struct {
 	stdout, stderr string
 	exitCode       int
 	err            error
 }
 
-// runBounded races fn — a blocking call into Run/RunWithEnv/RunWithEnvInput
-// — against ctx. If fn finishes first, its result is returned unchanged. If
-// ctx is done first, the process fn just spawned is terminated and a
-// timeout error is returned without waiting for fn to actually return.
-func runBounded(ctx context.Context, fn func() (stdout, stderr string, exitCode int, err error)) (string, string, int, error) {
+// runBoundedOverride bounds a test-overridden function var by ctx without
+// touching global process tracking.
+func runBoundedOverride(ctx context.Context, fn func() (stdout, stderr string, exitCode int, err error)) (string, string, int, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
-	before := snapshotRunningPIDs()
 	done := make(chan boundedResult, 1)
 	go func() {
 		so, se, ec, e := fn()
 		done <- boundedResult{so, se, ec, e}
 	}()
-
 	select {
 	case r := <-done:
 		return r.stdout, r.stderr, r.exitCode, r.err
 	case <-ctx.Done():
-		killNewProcessGroups(before)
 		return "", "", -1, fmt.Errorf("command timed out: %w", ctx.Err())
 	}
 }
 
 // RunCtx behaves like Run but bounds execution by ctx.
 var RunCtx = func(ctx context.Context, cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
-	return runBounded(ctx, func() (string, string, int, error) {
+	if sameFunc(Run, defaultRun) && sameFunc(execCommand, defaultExecCommand) {
+		return newRealCmd(ctx, "", nil, cmd, args...).Output()
+	}
+	return runBoundedOverride(ctx, func() (string, string, int, error) {
 		return Run(cmd, args...)
 	})
 }
 
 // RunWithEnvCtx behaves like RunWithEnv but bounds execution by ctx.
 var RunWithEnvCtx = func(ctx context.Context, dir string, prefix []string, cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
-	return runBounded(ctx, func() (string, string, int, error) {
+	if sameFunc(RunWithEnv, defaultRunWithEnv) && sameFunc(execCommand, defaultExecCommand) && sameFunc(execCommandInDir, defaultExecCommandInDir) {
+		fullArgs := make([]string, 0, len(prefix)+1+len(args))
+		fullArgs = append(fullArgs, prefix...)
+		fullArgs = append(fullArgs, cmd)
+		fullArgs = append(fullArgs, args...)
+		return newRealCmd(ctx, dir, nil, fullArgs[0], fullArgs[1:]...).Output()
+	}
+	return runBoundedOverride(ctx, func() (string, string, int, error) {
 		return RunWithEnv(dir, prefix, cmd, args...)
 	})
 }
 
 // RunWithEnvInputCtx behaves like RunWithEnvInput but bounds execution by ctx.
 var RunWithEnvInputCtx = func(ctx context.Context, prefix []string, input io.Reader, cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
-	return runBounded(ctx, func() (string, string, int, error) {
+	if sameFunc(RunWithEnvInput, defaultRunWithEnvInput) {
+		fullArgs := make([]string, 0, len(prefix)+1+len(args))
+		fullArgs = append(fullArgs, prefix...)
+		fullArgs = append(fullArgs, cmd)
+		fullArgs = append(fullArgs, args...)
+		return newRealCmd(ctx, "", input, fullArgs[0], fullArgs[1:]...).Output()
+	}
+	return runBoundedOverride(ctx, func() (string, string, int, error) {
 		return RunWithEnvInput(prefix, input, cmd, args...)
 	})
 }
