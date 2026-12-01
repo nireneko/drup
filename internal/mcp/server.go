@@ -2,13 +2,16 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nireneko/drup/internal/metrics"
@@ -552,32 +555,23 @@ func init() {
 		toolRegistry[name] = spec
 	}
 
-	for _, name := range []string{
+	mutatingRunBoundTools := []string{
 		"prepare_upgrade_status", "autofix", "apply_patch", "create_patch",
 		"composer_require", "drush_exec", "patch_rollback", "core_upgrade_apply",
 		"cleanup", "custom_compat_fix", "contrib_allow_lenient", "contrib_compat_patch", "generate_report",
 		"test_backup_create", "test_backup_restore", "test_backup_delete", "restore_recover", "checkpoint_commit",
 		"checkpoint_execute",
-	} {
+	}
+	for _, name := range mutatingRunBoundTools {
 		spec := toolRegistry[name]
 		spec.Effect = EffectMutating
 		spec.Role = "executor"
 		spec.Preconditions = []string{"session", "backup", "mutation_cap"}
 		spec.SessionPolicy = SessionPolicyRefuse
 		spec.RequiresBackup = true
+		spec.RequiresRun = true
 		spec.Properties["request_id"] = ToolProperty{Type: "string", Description: "Stable client-generated ID used to deduplicate this mutation"}
 		spec.Required = appendRequired(spec.Required, "request_id")
-		toolRegistry[name] = spec
-	}
-	for _, name := range []string{
-		"prepare_upgrade_status", "autofix", "apply_patch", "create_patch",
-		"composer_require", "drush_exec", "patch_rollback", "core_upgrade_apply",
-		"cleanup", "custom_compat_fix", "contrib_allow_lenient", "contrib_compat_patch", "generate_report",
-		"test_backup_create", "test_backup_restore", "test_backup_delete", "restore_recover", "checkpoint_commit",
-		"checkpoint_execute",
-	} {
-		spec := toolRegistry[name]
-		spec.RequiresRun = true
 		spec.Properties["run_id"] = ToolProperty{Type: "string", Description: "Persisted upgrade run ID authorizing this mutation"}
 		spec.Required = appendRequired(spec.Required, "run_id")
 		toolRegistry[name] = spec
@@ -821,6 +815,15 @@ var retryBaseDelay = 1 * time.Second
 func isTransientError(err error) bool {
 	if err == nil {
 		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
 	}
 	msg := err.Error()
 	for _, pattern := range []string{
