@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/nireneko/drup/internal/composerutil"
+	"github.com/nireneko/drup/internal/pathutil"
 )
 
 // Session is bound to the server process for its lifetime once session_open
@@ -69,41 +69,11 @@ func Reset() {
 	current = nil
 }
 
-// ResolveSymlinks resolves path to its canonical, symlink-evaluated form:
-// it must be non-empty, absolute, free of ".." traversal segments, and must
-// exist (filepath.EvalSymlinks requires the path to be resolvable on disk).
-// Unlike CanonicalRoot, it has no Drupal-project marker precondition, which
-// is what lets envdetect.Detect and backup.validateProject share it while
-// still tolerating a directory that is not (yet) a Drupal project.
+// ResolveSymlinks resolves path to its canonical, symlink-evaluated form.
+// Delegates to internal/pathutil so lower-level packages (backup, envdetect,
+// coreupgrade) can canonicalize paths without importing session.
 func ResolveSymlinks(path string) (string, error) {
-	if path == "" {
-		return "", fmt.Errorf("project_path must not be empty")
-	}
-	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("project_path must be an absolute path: %s", path)
-	}
-	if containsDotDotSegment(path) {
-		return "", fmt.Errorf("project_path must not contain '..' segments")
-	}
-
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", fmt.Errorf("resolve project_path: %w", err)
-	}
-	return resolved, nil
-}
-
-// containsDotDotSegment reports whether path has a literal ".." path
-// segment, as opposed to a mere ".." substring (e.g. "/srv/foo..bar" is not
-// traversal). filepath.IsAbs paths always use the OS separator, so slicing
-// on it (via filepath.Separator through filepath.ToSlash) is enough.
-func containsDotDotSegment(path string) bool {
-	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if part == ".." {
-			return true
-		}
-	}
-	return false
+	return pathutil.ResolveSymlinks(path)
 }
 
 // CanonicalRoot resolves path via ResolveSymlinks and then requires it to

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nireneko/drup/internal/session"
+	"github.com/nireneko/drup/internal/pathutil"
 )
 
 // Environment represents the detected development environment.
@@ -89,7 +89,7 @@ func (d *DefaultDetector) Detect(projectPath string, forceDetect bool) (*Detecti
 	// before the cache lookup and detect() marker scan below, so a
 	// nonexistent path still returns the graceful EnvUnknown above rather
 	// than an EvalSymlinks error.
-	resolvedPath, err := session.ResolveSymlinks(projectPath)
+	resolvedPath, err := pathutil.ResolveSymlinks(projectPath)
 	if err != nil {
 		return nil, err
 	}

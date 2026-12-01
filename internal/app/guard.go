@@ -105,12 +105,17 @@ func guardedCall(name string, args json.RawMessage, handler mcp.ToolHandler) (js
 	// This helper exists for internal composed effects (notably upgrade_scan's
 	// install path) that have no client request identity of their own. External
 	// MCP dispatch, including Server.CallTool, always enters guardedSpecCall.
-	return guardedSpecCallLegacy(spec, args, handler)
+	projectPath := resolveGuardProjectPath(args)
+	outcome := session.EvaluateGuardPolicy(spec.Name, projectPath, string(spec.SessionPolicy))
+	if !outcome.Allowed {
+		audit.Append(projectPath, spec.Name, args, audit.ResultFailure, "")
+		return nil, outcome.Err
+	}
+	return executeGuarded(spec, projectPath, outcome, args, handler)
 }
 
 // guardedSpecCall is the effect-bound guard implementation. Its behavior is
-// entirely determined by the descriptor passed from MCP wiring; the legacy
-// session name partitions are retained only for their direct package API.
+// entirely determined by the descriptor passed from MCP wiring.
 func guardedSpecCall(spec mcp.ToolSpec, args json.RawMessage, handler mcp.ToolHandler) (json.RawMessage, error) {
 	projectPath := resolveGuardProjectPath(args)
 	outcome := session.EvaluateGuardPolicy(spec.Name, projectPath, string(spec.SessionPolicy))
@@ -140,7 +145,7 @@ func guardedSpecCall(spec mcp.ToolSpec, args json.RawMessage, handler mcp.ToolHa
 		}
 	}
 	if outcome.ForceDryRun {
-		return guardedSpecCallLegacy(spec, args, handler)
+		return executeGuarded(spec, projectPath, outcome, args, handler)
 	}
 
 	fingerprint, err := operation.Fingerprint(spec.Name, args)
@@ -173,7 +178,7 @@ func guardedSpecCall(spec mcp.ToolSpec, args json.RawMessage, handler mcp.ToolHa
 		}
 		return nil, err
 	}
-	result, err := guardedSpecCallLegacy(spec, args, handler)
+	result, err := executeGuarded(spec, projectPath, outcome, args, handler)
 	if err != nil {
 		if isAmbiguousMutationError(err) {
 			if _, persistErr := store.Unknown(requestID, err.Error()); persistErr != nil {
@@ -198,15 +203,11 @@ func guardedSpecCall(spec mcp.ToolSpec, args json.RawMessage, handler mcp.ToolHa
 	return result, nil
 }
 
-func guardedSpecCallLegacy(spec mcp.ToolSpec, args json.RawMessage, handler mcp.ToolHandler) (json.RawMessage, error) {
+// executeGuarded runs backup freshness, mutation cap, forced dry-run, handler
+// invocation, and audit recording using an already-evaluated GuardOutcome so
+// session policy is never evaluated twice.
+func executeGuarded(spec mcp.ToolSpec, projectPath string, outcome session.GuardOutcome, args json.RawMessage, handler mcp.ToolHandler) (json.RawMessage, error) {
 	name := spec.Name
-	projectPath := resolveGuardProjectPath(args)
-
-	outcome := session.EvaluateGuardPolicy(name, projectPath, string(spec.SessionPolicy))
-	if !outcome.Allowed {
-		audit.Append(projectPath, name, args, audit.ResultFailure, "")
-		return nil, outcome.Err
-	}
 
 	if outcome.SessionBound {
 		sess, _ := session.Current()

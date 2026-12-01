@@ -20,7 +20,7 @@ import (
 	"github.com/nireneko/drup/internal/atomicfile"
 	"github.com/nireneko/drup/internal/envdetect"
 	drupexec "github.com/nireneko/drup/internal/exec"
-	"github.com/nireneko/drup/internal/session"
+	"github.com/nireneko/drup/internal/pathutil"
 )
 
 const version = 1
@@ -68,7 +68,7 @@ func validateProject(path string) (string, error) {
 	// with every other entry point (coreupgrade, envdetect). No Drupal
 	// project marker is required here — callers of backup already expect an
 	// existing directory, not necessarily a fully-formed Drupal project.
-	resolved, err := session.ResolveSymlinks(path)
+	resolved, err := pathutil.ResolveSymlinks(path)
 	if err != nil {
 		return "", fmt.Errorf("invalid project: %w", err)
 	}

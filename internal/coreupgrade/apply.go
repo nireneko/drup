@@ -9,7 +9,7 @@ import (
 
 	drupexec "github.com/nireneko/drup/internal/exec"
 	"github.com/nireneko/drup/internal/gitops"
-	"github.com/nireneko/drup/internal/session"
+	"github.com/nireneko/drup/internal/pathutil"
 	"github.com/nireneko/drup/internal/upgradeplan"
 )
 
@@ -33,7 +33,7 @@ type ApplyResult struct {
 // "Canonical Root Resolution" requirement), so a symlinked and
 // non-symlinked call for the same project always resolve identically.
 func ValidateProjectPath(projectPath string) (string, error) {
-	return session.ResolveSymlinks(projectPath)
+	return pathutil.ResolveSymlinks(projectPath)
 }
 
 // Apply updates the drupal/core constraint(s) in composer.json at projectPath
