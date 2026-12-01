@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nireneko/drup/internal/atomicfile"
 	"github.com/nireneko/drup/internal/backup"
 	"github.com/nireneko/drup/internal/inventory"
 )
@@ -963,31 +964,12 @@ func (s *Store) writeLocked(run Run) error {
 	if err != nil {
 		return fmt.Errorf("encode run: %w", err)
 	}
-	tmp, err := os.CreateTemp(s.dir(), ".run.*.tmp")
-	if err != nil {
-		return fmt.Errorf("create run temp: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write run temp: %w", err)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return fmt.Errorf("chmod run temp: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return fmt.Errorf("sync run temp: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close run temp: %w", err)
-	}
-	if err := os.Rename(tmpName, s.path(run.ID)); err != nil {
-		return fmt.Errorf("replace run: %w", err)
-	}
-	return nil
+	return atomicfile.WithLock(filepath.Join(s.dir(), ".lock"), func() error {
+		if err := atomicfile.WriteFile(s.path(run.ID), data, 0o600); err != nil {
+			return fmt.Errorf("replace run: %w", err)
+		}
+		return nil
+	})
 }
 
 func validateCreate(input CreateInput) error {

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nireneko/drup/internal/atomicfile"
 	"github.com/nireneko/drup/internal/packaging"
 )
 
@@ -158,27 +159,7 @@ func (a *ClaudeAdapter) WriteMCPConfig(content string) error {
 	}
 
 	configPath := a.MCPConfigPath()
-	dir := filepath.Dir(configPath)
-	if dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("create config dir: %w", err)
-		}
-	}
-	tmp, err := os.CreateTemp(dir, ".mcp.json.*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write([]byte(merged)); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	return os.Rename(tmpName, configPath)
+	return writeAtomic(configPath, []byte(merged))
 }
 
 func (a *ClaudeAdapter) RemoveSkill(name string, dryRun bool) (string, error) {
@@ -266,23 +247,7 @@ func (a *ClaudeAdapter) RemoveMCPConfig(dryRun bool) (string, error) {
 		return "", fmt.Errorf("marshal updated config: %w", err)
 	}
 
-	// Atomic write: temp file + rename.
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".mcp.json.*.tmp")
-	if err != nil {
-		return "", fmt.Errorf("create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(updated); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return "", fmt.Errorf("write temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return "", fmt.Errorf("close temp file: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := writeAtomic(path, updated); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -387,26 +352,7 @@ func (a *OpenCodeAdapter) WriteMCPConfig(content string) error {
 	}
 
 	configPath := a.MCPConfigPath()
-	dir := filepath.Dir(configPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create config dir: %w", err)
-	}
-
-	tmp, err := os.CreateTemp(dir, "opencode.json.*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write([]byte(merged)); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	return os.Rename(tmpName, configPath)
+	return writeAtomic(configPath, []byte(merged))
 }
 
 func (a *OpenCodeAdapter) RemoveSkill(name string, dryRun bool) (string, error) {
@@ -500,23 +446,7 @@ func (a *OpenCodeAdapter) RemoveMCPConfig(dryRun bool) (string, error) {
 		return "", fmt.Errorf("marshal updated config: %w", err)
 	}
 
-	// Atomic write: temp file + rename.
-	dir := filepath.Dir(configPath)
-	tmp, err := os.CreateTemp(dir, "opencode.json.*.tmp")
-	if err != nil {
-		return "", fmt.Errorf("create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(updated); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return "", fmt.Errorf("write temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return "", fmt.Errorf("close temp file: %w", err)
-	}
-	if err := os.Rename(tmpName, configPath); err != nil {
+	if err := writeAtomic(configPath, updated); err != nil {
 		return "", err
 	}
 	return configPath, nil
@@ -794,25 +724,7 @@ func removeCodexMCPSection(config string) string {
 }
 
 func writeAtomic(path string, content []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create config dir: %w", err)
-	}
-	tmp, err := os.CreateTemp(dir, ".drup.*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(content); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	return os.Rename(tmpName, path)
+	return atomicfile.WriteFile(path, content, 0o600)
 }
 
 // DetectAgents returns all detected agent adapters.

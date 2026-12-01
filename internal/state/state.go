@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/nireneko/drup/internal/atomicfile"
 )
 
 // ModelPhaseAssignment holds the default and escalation model identifiers
@@ -117,11 +119,7 @@ func Save(s *State) error {
 	}
 
 	path := statePath(base)
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmpPath, path)
+	return atomicfile.WriteFile(path, append(data, '\n'), 0o644)
 }
 
 // Remove removes the state directory (~/.config/drup/) and legacy directory (~/.drup/).

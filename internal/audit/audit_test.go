@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -202,5 +203,28 @@ func TestCheckCap_PerDayWhenNoSession(t *testing.T) {
 	}
 	if capN != 1 {
 		t.Errorf("capN = %d, want 1 (configured per-day cap)", capN)
+	}
+}
+
+func TestAppend_ConcurrentWritesDropZeroRecords(t *testing.T) {
+	dir := t.TempDir()
+	const writers = 20
+
+	var wg sync.WaitGroup
+	wg.Add(writers)
+	for i := 0; i < writers; i++ {
+		go func() {
+			defer wg.Done()
+			Append(dir, "apply_patch", []byte(`{"path":"a"}`), ResultSuccess, "")
+		}()
+	}
+	wg.Wait()
+
+	records, err := ReadAll(dir)
+	if err != nil {
+		t.Fatalf("ReadAll error: %v", err)
+	}
+	if len(records) != writers {
+		t.Fatalf("len(records) = %d, want %d (concurrent appends dropped records)", len(records), writers)
 	}
 }

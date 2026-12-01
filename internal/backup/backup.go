@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nireneko/drup/internal/atomicfile"
 	"github.com/nireneko/drup/internal/envdetect"
 	drupexec "github.com/nireneko/drup/internal/exec"
 	"github.com/nireneko/drup/internal/session"
@@ -137,7 +138,7 @@ func (m *Manager) Create(project string) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	if err = os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0o600); err != nil {
+	if err = atomicfile.WriteFile(filepath.Join(dir, "manifest.json"), data, 0o600); err != nil {
 		return Manifest{}, err
 	}
 	return manifest, nil

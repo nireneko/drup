@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nireneko/drup/internal/atomicfile"
 	"github.com/nireneko/drup/internal/projectconfig"
 )
 
@@ -81,23 +82,20 @@ func appendRecord(projectPath string, rec Record) error {
 		return err
 	}
 
-	path := ledgerPath(projectPath)
-	existing, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-
 	line, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
-	data := append(existing, append(line, '\n')...)
 
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmpPath, path)
+	path := ledgerPath(projectPath)
+	return atomicfile.WithLock(path+".lock", func() error {
+		existing, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		data := append(existing, append(line, '\n')...)
+		return atomicfile.WriteFile(path, data, 0o600)
+	})
 }
 
 // ReadAll returns every record in projectPath's ledger. A missing ledger

@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/nireneko/drup/internal/atomicfile"
 )
 
 const ledgerVersion = 1
@@ -240,29 +242,10 @@ func (s *Store) write(doc document) error {
 	if err != nil {
 		return fmt.Errorf("%w: encode ledger: %v", ErrUnavailable, err)
 	}
-	tmp, err := os.CreateTemp(dir, ".operations.*.tmp")
-	if err != nil {
-		return fmt.Errorf("%w: create temporary ledger: %v", ErrUnavailable, err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("%w: write temporary ledger: %v", ErrUnavailable, err)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return fmt.Errorf("%w: set ledger mode: %v", ErrUnavailable, err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return fmt.Errorf("%w: sync temporary ledger: %v", ErrUnavailable, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("%w: close temporary ledger: %v", ErrUnavailable, err)
-	}
-	if err := os.Rename(tmpName, s.path()); err != nil {
-		return fmt.Errorf("%w: replace ledger: %v", ErrUnavailable, err)
-	}
-	return nil
+	return atomicfile.WithLock(s.path()+".lock", func() error {
+		if err := atomicfile.WriteFile(s.path(), data, 0o600); err != nil {
+			return fmt.Errorf("%w: replace ledger: %v", ErrUnavailable, err)
+		}
+		return nil
+	})
 }
