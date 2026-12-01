@@ -49,10 +49,16 @@ var (
 	defaultOnce      sync.Once
 )
 
+// NewCollector creates an isolated, thread-safe metrics collector suitable
+// for dependency injection and parallel tests.
+func NewCollector() *Collector {
+	return &Collector{}
+}
+
 // Default returns the singleton metrics collector.
 func Default() *Collector {
 	defaultOnce.Do(func() {
-		defaultCollector = &Collector{}
+		defaultCollector = NewCollector()
 	})
 	return defaultCollector
 }

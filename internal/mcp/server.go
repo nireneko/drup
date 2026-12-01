@@ -59,9 +59,10 @@ type ToolCallParams struct {
 
 // Server is the MCP stdio server.
 type Server struct {
-	out     io.Writer
-	tools   map[string]ToolHandler
-	version string
+	out       io.Writer
+	tools     map[string]ToolHandler
+	version   string
+	collector *metrics.Collector
 }
 
 // ToolHandler is a function that handles a tool call.
@@ -640,10 +641,23 @@ func appendRequired(required []string, field string) []string {
 // NewServer creates a new MCP server writing to out.
 func NewServer(out io.Writer, version string) *Server {
 	return &Server{
-		out:     out,
-		tools:   defaultTools(),
-		version: version,
+		out:       out,
+		tools:     defaultTools(),
+		version:   version,
+		collector: metrics.Default(),
 	}
+}
+
+// SetMetrics injects a dedicated metrics collector for this server instance.
+func (s *Server) SetMetrics(c *metrics.Collector) {
+	s.collector = c
+}
+
+func (s *Server) metricsCollector() *metrics.Collector {
+	if s.collector != nil {
+		return s.collector
+	}
+	return metrics.Default()
 }
 
 // ToolCount returns the number of registered tool handlers.
@@ -856,7 +870,7 @@ func (s *Server) retryLoop(toolName string, handler ToolHandler, args json.RawMe
 		}
 		lastErr = err
 		if attempt < maxAttempts {
-			metrics.Default().RecordRetry()
+			s.metricsCollector().RecordRetry()
 			delay := retryBaseDelay * time.Duration(1<<(attempt-1))
 			time.Sleep(delay)
 		}

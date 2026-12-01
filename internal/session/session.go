@@ -29,44 +29,70 @@ type Session struct {
 	OpenedAt time.Time
 }
 
-var (
+// Manager holds an isolated active session binding, allowing callers and tests
+// to operate without sharing process-wide mutable state.
+type Manager struct {
 	mu      sync.Mutex
 	current *Session
-)
+}
+
+// NewManager creates an empty session manager.
+func NewManager() *Manager {
+	return &Manager{}
+}
+
+// Open resolves projectPath to its canonical root and binds it as the active
+// session on this manager, replacing any previously bound session.
+func (m *Manager) Open(projectPath string) (*Session, error) {
+	root, err := CanonicalRoot(projectPath)
+	if err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.current = &Session{Root: root, OpenedAt: time.Now()}
+	s := *m.current
+	return &s, nil
+}
+
+// Current returns the active session on this manager and whether one is bound.
+func (m *Manager) Current() (*Session, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.current == nil {
+		return nil, false
+	}
+	s := *m.current
+	return &s, true
+}
+
+// Reset clears the active session on this manager.
+func (m *Manager) Reset() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.current = nil
+}
+
+var defaultManager = NewManager()
 
 // Open resolves projectPath to its canonical root (composer.json or web root
 // markers required) and binds it as the active session, replacing whatever
 // session was previously bound. The last session_open call always wins —
 // there is no multi-session tracking to reconcile.
 func Open(projectPath string) (*Session, error) {
-	root, err := CanonicalRoot(projectPath)
-	if err != nil {
-		return nil, err
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	current = &Session{Root: root, OpenedAt: time.Now()}
-	return current, nil
+	return defaultManager.Open(projectPath)
 }
 
 // Current returns the active session and whether one is bound.
 func Current() (*Session, bool) {
-	mu.Lock()
-	defer mu.Unlock()
-	if current == nil {
-		return nil, false
-	}
-	s := *current
-	return &s, true
+	return defaultManager.Current()
 }
 
 // Reset clears the active session. Test-only: production code never needs
 // to un-bind a session — a fresh session_open call replaces it instead.
 func Reset() {
-	mu.Lock()
-	defer mu.Unlock()
-	current = nil
+	defaultManager.Reset()
 }
 
 // ResolveSymlinks resolves path to its canonical, symlink-evaluated form.

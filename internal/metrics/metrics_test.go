@@ -193,3 +193,20 @@ func TestCollector_RecoveredPanicIsLogged(t *testing.T) {
 		t.Fatalf("loggedOp = %q, want %q", loggedOp, "RecordCommand")
 	}
 }
+
+func TestNewCollector_IsolatedParallelInstances(t *testing.T) {
+	t.Parallel()
+
+	c1 := NewCollector()
+	c2 := NewCollector()
+	c1.RecordRetry()
+	c1.RecordRetry()
+	c2.RecordRetry()
+
+	if got := c1.Snapshot().Retries; got != 2 {
+		t.Fatalf("c1 retries = %d, want 2", got)
+	}
+	if got := c2.Snapshot().Retries; got != 1 {
+		t.Fatalf("c2 retries = %d, want 1", got)
+	}
+}
