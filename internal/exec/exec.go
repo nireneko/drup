@@ -243,17 +243,19 @@ func runBoundedOverride(ctx context.Context, fn func() (stdout, stderr string, e
 
 // RunCtx behaves like Run but bounds execution by ctx.
 var RunCtx = func(ctx context.Context, cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
-	if sameFunc(Run, defaultRun) && sameFunc(execCommand, defaultExecCommand) {
+	runFn := Run
+	if sameFunc(runFn, defaultRun) && sameFunc(execCommand, defaultExecCommand) {
 		return newRealCmd(ctx, "", nil, cmd, args...).Output()
 	}
 	return runBoundedOverride(ctx, func() (string, string, int, error) {
-		return Run(cmd, args...)
+		return runFn(cmd, args...)
 	})
 }
 
 // RunWithEnvCtx behaves like RunWithEnv but bounds execution by ctx.
 var RunWithEnvCtx = func(ctx context.Context, dir string, prefix []string, cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
-	if sameFunc(RunWithEnv, defaultRunWithEnv) && sameFunc(execCommand, defaultExecCommand) && sameFunc(execCommandInDir, defaultExecCommandInDir) {
+	runFn := RunWithEnv
+	if sameFunc(runFn, defaultRunWithEnv) && sameFunc(execCommand, defaultExecCommand) && sameFunc(execCommandInDir, defaultExecCommandInDir) {
 		fullArgs := make([]string, 0, len(prefix)+1+len(args))
 		fullArgs = append(fullArgs, prefix...)
 		fullArgs = append(fullArgs, cmd)
@@ -261,13 +263,14 @@ var RunWithEnvCtx = func(ctx context.Context, dir string, prefix []string, cmd s
 		return newRealCmd(ctx, dir, nil, fullArgs[0], fullArgs[1:]...).Output()
 	}
 	return runBoundedOverride(ctx, func() (string, string, int, error) {
-		return RunWithEnv(dir, prefix, cmd, args...)
+		return runFn(dir, prefix, cmd, args...)
 	})
 }
 
 // RunWithEnvInputCtx behaves like RunWithEnvInput but bounds execution by ctx.
 var RunWithEnvInputCtx = func(ctx context.Context, prefix []string, input io.Reader, cmd string, args ...string) (stdout, stderr string, exitCode int, err error) {
-	if sameFunc(RunWithEnvInput, defaultRunWithEnvInput) {
+	runFn := RunWithEnvInput
+	if sameFunc(runFn, defaultRunWithEnvInput) {
 		fullArgs := make([]string, 0, len(prefix)+1+len(args))
 		fullArgs = append(fullArgs, prefix...)
 		fullArgs = append(fullArgs, cmd)
@@ -275,6 +278,6 @@ var RunWithEnvInputCtx = func(ctx context.Context, prefix []string, input io.Rea
 		return newRealCmd(ctx, "", input, fullArgs[0], fullArgs[1:]...).Output()
 	}
 	return runBoundedOverride(ctx, func() (string, string, int, error) {
-		return RunWithEnvInput(prefix, input, cmd, args...)
+		return runFn(prefix, input, cmd, args...)
 	})
 }
