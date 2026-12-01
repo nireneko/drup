@@ -54,23 +54,7 @@ func renderInternal(platform, binaryPath string, locked bool, assignments map[st
 
 	files := make(map[string]string)
 
-	// Walk the platform's template directory.
-	root := filepath.Join("templates", platformDir)
-	err := fs.WalkDir(templateFS, root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-
-		content, err := templateFS.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("read %s: %w", path, err)
-		}
-
-		// Relative path from platform dir.
-		relPath, _ := filepath.Rel(root, path)
+	renderFile := func(relPath, content string) error {
 		// Global installation must not modify whichever repository happens to
 		// be the current working directory. Skills are discovered from their
 		// native user directories, so project bootstrap files are unnecessary.
@@ -79,8 +63,19 @@ func renderInternal(platform, binaryPath string, locked bool, assignments map[st
 			return nil
 		}
 
+		// Compose shared body when a platform template supplies only its
+		// platform-specific frontmatter plus {{SHARED_BODY}}.
+		s := content
+		if strings.Contains(s, "{{SHARED_BODY}}") {
+			bodyPath := filepath.Join("templates", "shared", strings.TrimSuffix(relPath, ".md")+".body.md")
+			bodyBytes, err := templateFS.ReadFile(bodyPath)
+			if err != nil {
+				return fmt.Errorf("read shared body %s: %w", bodyPath, err)
+			}
+			s = strings.ReplaceAll(s, "{{SHARED_BODY}}", string(bodyBytes))
+		}
+
 		// Replace binary path placeholder in MCP config.
-		s := string(content)
 		s = strings.ReplaceAll(s, "{{BINARY_PATH}}", binaryPath)
 
 		// Replace the locked-mode arg placeholder in MCP config. Omitted
@@ -123,6 +118,46 @@ func renderInternal(platform, binaryPath string, locked bool, assignments map[st
 
 		files[relPath] = s
 		return nil
+	}
+
+	// Walk shared templates first (contracts and platform-neutral skills),
+	// skipping *.body.md partials which are composed via {{SHARED_BODY}}.
+	sharedRoot := filepath.Join("templates", "shared")
+	if err := fs.WalkDir(templateFS, sharedRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || strings.HasSuffix(path, ".body.md") {
+			return nil
+		}
+		content, err := templateFS.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		relPath, _ := filepath.Rel(sharedRoot, path)
+		return renderFile(relPath, string(content))
+	}); err != nil {
+		return nil, err
+	}
+
+	// Walk the platform's template directory (composing shared bodies and
+	// allowing platform-specific files or overrides).
+	root := filepath.Join("templates", platformDir)
+	err := fs.WalkDir(templateFS, root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+
+		content, err := templateFS.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+
+		relPath, _ := filepath.Rel(root, path)
+		return renderFile(relPath, string(content))
 	})
 
 	return files, err
@@ -232,14 +267,21 @@ func SkillNames(platform string) ([]string, error) {
 
 	// The platform-level SKILL.md is installed as the "drup" skill.
 	names := []string{"drup"}
+	seen := map[string]bool{"drup": true}
 
-	entries, err := fs.ReadDir(templateFS, filepath.Join("templates", platform, "skills"))
-	if err != nil {
-		return names, nil // platform ships no extra skills
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			names = append(names, e.Name())
+	for _, dir := range []string{
+		filepath.Join("templates", "shared", "skills"),
+		filepath.Join("templates", platform, "skills"),
+	} {
+		entries, err := fs.ReadDir(templateFS, dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() && !seen[e.Name()] {
+				seen[e.Name()] = true
+				names = append(names, e.Name())
+			}
 		}
 	}
 	return names, nil
