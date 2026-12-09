@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+// realHandlePrepareUpgradeStatus is the explicit mutating boundary for
+// installing and enabling Upgrade Status before read-only analysis.
 func realHandlePrepareUpgradeStatus(args json.RawMessage) (json.RawMessage, error) {
 	var params struct {
 		ProjectPath string `json:"project_path"`
@@ -50,12 +52,6 @@ func realHandlePrepareUpgradeStatus(args json.RawMessage) (json.RawMessage, erro
 	return json.Marshal(map[string]bool{"prepared": true})
 }
 
-// realHandlePipelineStatus summarizes the project's mutation ledger
-// (specs/mutation-audit's pipeline_status Tool requirement): per-tool
-// counts, total mutations, and the remaining mutation-cap headroom for
-// whichever window currently applies (per-session if a matching session is
-// bound, otherwise per-day). A project with no ledger yet returns zero
-// counts and the full cap, never an error.
 func realHandleScan(args json.RawMessage) (json.RawMessage, error) {
 	var params struct {
 		ProjectPath string `json:"project_path"`
@@ -136,6 +132,8 @@ func realHandleAutofix(args json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(response)
 }
 
+// normalizeScope validates a scope filter. "all" and "" mean no filtering;
+// an unknown value is an error rather than a silent empty result.
 func normalizeScope(scope string) (string, error) {
 	switch scope {
 	case "", "all":
@@ -213,9 +211,6 @@ func realHandleValidate(args json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(response)
 }
 
-// normalizePatchPaths rewrites the absolute paths git --no-index emits into
-// module-relative ones, so the patch applies from the package root with -p1
-// like every other composer patch.
 func realHandleComposerRequire(args json.RawMessage) (json.RawMessage, error) {
 	var params struct {
 		ProjectPath string `json:"project_path"`

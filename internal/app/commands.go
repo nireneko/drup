@@ -481,64 +481,6 @@ func doValidatePreD11(projectPath, module string) (*scan.ScanResult, []scan.DepE
 	return result, filtered, nil
 }
 
-// doValidatePostD11 uses drush updb/cr/status as primary gates.
-// upgrade_status:checkstyle is run as informational output only.
-func doValidatePostD11(projectPath, module string) (*scan.ScanResult, []scan.DepError, error) {
-	// Gate 1: drush updb -y.
-	_, stderr, exitCode, err := cliRun(projectPath, "drush", "updb", "-y", "--root="+projectPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("drush updb: %w", err)
-	}
-	if exitCode != 0 {
-		return nil, nil, fmt.Errorf("drush updb failed (exit %d): %s", exitCode, stderr)
-	}
-
-	// Gate 2: drush cr.
-	_, stderr, exitCode, err = cliRun(projectPath, "drush", "cr", "--root="+projectPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("drush cr: %w", err)
-	}
-	if exitCode != 0 {
-		return nil, nil, fmt.Errorf("drush cr failed (exit %d): %s", exitCode, stderr)
-	}
-
-	// Gate 3: drush status (must exit 0 = site bootstraps).
-	_, stderr, exitCode, err = cliRun(projectPath, "drush", "status", "--root="+projectPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("drush status: %w", err)
-	}
-	if exitCode != 0 {
-		return nil, nil, fmt.Errorf("site bootstrap failed: drush status exit %d: %s", exitCode, stderr)
-	}
-
-	// Informational: run upgrade_status:checkstyle but don't gate on it.
-	analyzeTarget := "--all"
-	if module != "" {
-		analyzeTarget = module
-	}
-	stdout, _, analyzeExit, _ := cliRun(projectPath, "drush", "upgrade_status:analyze", analyzeTarget, "--format=checkstyle", "--root="+projectPath)
-
-	result := &scan.ScanResult{
-		ProjectPath: projectPath,
-		Modules:     []scan.ModuleStatus{},
-	}
-	var filtered []scan.DepError
-
-	if isScanExitOK(analyzeExit) && strings.TrimSpace(stdout) != "" {
-		if parsed, err := scan.ParseCheckstyle(strings.NewReader(stdout)); err == nil {
-			result = parsed
-			for _, mod := range parsed.Modules {
-				if module != "" && mod.Name != module {
-					continue
-				}
-				filtered = append(filtered, mod.Errors...)
-			}
-		}
-	}
-
-	return result, filtered, nil
-}
-
 // RunValidate runs upgrade_status:checkstyle and outputs JSON with error count.
 // Exit 0 if clean, exit 1 if errors remain.
 func RunValidate(args []string) error {

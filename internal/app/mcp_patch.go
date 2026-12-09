@@ -31,8 +31,9 @@ func realHandleApplyPatch(args json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(result)
 }
 
-// normalizeScope validates a scope filter. "all" and "" mean no filtering;
-// an unknown value is an error rather than a silent empty result.
+// normalizePatchPaths rewrites the absolute paths git --no-index emits into
+// module-relative ones, so the patch applies from the package root with -p1
+// like every other composer patch.
 func normalizePatchPaths(diff, pristineDir, moduleDir string) string {
 	sep := string(os.PathSeparator)
 	for _, dir := range []string{pristineDir, moduleDir} {

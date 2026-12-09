@@ -204,8 +204,12 @@ func realHandleOperationReconcile(args json.RawMessage) (json.RawMessage, error)
 	})
 }
 
-// realHandlePrepareUpgradeStatus is the explicit mutating boundary for
-// installing and enabling Upgrade Status before read-only analysis.
+// realHandlePipelineStatus summarizes the project's mutation ledger
+// (specs/mutation-audit's pipeline_status Tool requirement): per-tool
+// counts, total mutations, and the remaining mutation-cap headroom for
+// whichever window currently applies (per-session if a matching session is
+// bound, otherwise per-day). A project with no ledger yet returns zero
+// counts and the full cap, never an error.
 func realHandlePipelineStatus(args json.RawMessage) (json.RawMessage, error) {
 	var params struct {
 		ProjectPath string `json:"project_path"`
