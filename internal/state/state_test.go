@@ -297,3 +297,34 @@ func TestRemove_Idempotent(t *testing.T) {
 		t.Fatalf("second Remove error: %v", err)
 	}
 }
+
+func TestRemove_PreservesCredentials(t *testing.T) {
+	dir := t.TempDir()
+
+	orig := configDir
+	configDir = func() (string, error) { return dir, nil }
+	defer func() { configDir = orig }()
+
+	drupDir := filepath.Join(dir, "drup")
+	if err := os.MkdirAll(drupDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(drupDir, "state.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	credsPath := filepath.Join(drupDir, "credentials.json")
+	if err := os.WriteFile(credsPath, []byte(`{"drup_api":{"api_key":"secret"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Remove(); err != nil {
+		t.Fatalf("Remove error: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(drupDir, "state.json")); !os.IsNotExist(err) {
+		t.Error("state.json should be removed")
+	}
+	if _, err := os.Stat(credsPath); err != nil {
+		t.Errorf("credentials.json must be preserved across Remove(), got stat err: %v", err)
+	}
+}

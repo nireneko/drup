@@ -130,11 +130,19 @@ func Remove() error {
 		return err
 	}
 
-	// Remove ~/.config/drup/
+	// Remove installer state and backups under ~/.config/drup/, preserving
+	// user credentials (credentials.json) if present.
 	drupDir := filepath.Join(base, "drup")
 	if _, err := os.Stat(drupDir); err == nil {
-		if err := os.RemoveAll(drupDir); err != nil {
-			return fmt.Errorf("remove %s: %w", drupDir, err)
+		for _, target := range []string{filepath.Join(drupDir, "state.json"), filepath.Join(drupDir, "backups")} {
+			if err := os.RemoveAll(target); err != nil {
+				return fmt.Errorf("remove %s: %w", target, err)
+			}
+		}
+		if entries, err := os.ReadDir(drupDir); err == nil && len(entries) == 0 {
+			if err := os.Remove(drupDir); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove %s: %w", drupDir, err)
+			}
 		}
 	}
 
