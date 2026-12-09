@@ -105,6 +105,9 @@ func toolAllowed(run Run, tool string) bool {
 	if tool == "test_backup_create" {
 		return run.Phase == PhaseInitialBackup
 	}
+	if tool == "core_upgrade_apply_dry_run" {
+		return run.Phase == PhaseCoreLoop
+	}
 	if tool == "core_upgrade_apply" {
 		return run.Phase == PhaseCoreLoop && containsAction(run.Confirmations, ActionConfirmCoreUpgrade)
 	}

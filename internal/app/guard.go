@@ -48,6 +48,13 @@ type guardProjectPath struct {
 	ProjectPath string `json:"project_path"`
 }
 
+func argsHasDryRun(args json.RawMessage) bool {
+	var p struct {
+		DryRun bool `json:"dry_run"`
+	}
+	return json.Unmarshal(args, &p) == nil && p.DryRun
+}
+
 // guardHandler wraps a mutating descriptor's real handler with the
 // session/backup-freshness/mutation-cap guard. WireMCPTools calls it solely
 // from ToolSpec.Effect, so adding a mutating tool cannot accidentally bypass
@@ -140,7 +147,11 @@ func guardedSpecCall(spec mcp.ToolSpec, args json.RawMessage, handler mcp.ToolHa
 		if err != nil {
 			return nil, err
 		}
-		if _, err := runstate.NewStore(root).ValidateMutation(runID, root, spec.Name); err != nil {
+		toolName := spec.Name
+		if toolName == "core_upgrade_apply" && (outcome.ForceDryRun || argsHasDryRun(args)) {
+			toolName = "core_upgrade_apply_dry_run"
+		}
+		if _, err := runstate.NewStore(root).ValidateMutation(runID, root, toolName); err != nil {
 			return nil, err
 		}
 	}

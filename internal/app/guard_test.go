@@ -373,3 +373,43 @@ func TestGuardedCall_CapReachedRefusesWithCount(t *testing.T) {
 		t.Errorf("error %q does not name the cap/count", err.Error())
 	}
 }
+
+func TestGuardedSpecCall_CoreUpgradeDryRunAllowedWithoutConfirmation(t *testing.T) {
+	resetSessionForTest(t)
+	dir := newDrupalProjectDir(t)
+	writeFreshBackupManifest(t, dir)
+	if _, err := session.Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	store := runstate.NewStore(dir)
+	run, err := store.Create(runstate.CreateInput{ID: "run-core-dry", TargetMajor: 11})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for run.Phase != runstate.PhaseCoreLoop {
+		run, err = advanceGuardRunForCheckpointTest(store, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	runID := run.ID
+	spec, ok := mcp.ToolSpecByName("core_upgrade_apply")
+	if !ok {
+		t.Fatal("missing core_upgrade_apply descriptor")
+	}
+	handler := func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"success":true,"dry_run":true}`), nil
+	}
+
+	// Non-dry-run without ActionConfirmCoreUpgrade must still be refused.
+	nonDryArgs := json.RawMessage(`{"project_path":` + jsonStr(dir) + `,"run_id":` + jsonStr(runID) + `,"request_id":"req-apply"}`)
+	if _, err := guardedSpecCall(spec, nonDryArgs, handler); err == nil {
+		t.Fatal("expected non-dry-run core_upgrade_apply without confirmation to be refused")
+	}
+
+	// Explicit dry_run:true in PhaseCoreLoop must succeed without ActionConfirmCoreUpgrade.
+	dryArgs := json.RawMessage(`{"project_path":` + jsonStr(dir) + `,"run_id":` + jsonStr(runID) + `,"request_id":"req-dry","dry_run":true}`)
+	if _, err := guardedSpecCall(spec, dryArgs, handler); err != nil {
+		t.Fatalf("dry_run core_upgrade_apply in core_loop failed: %v", err)
+	}
+}
