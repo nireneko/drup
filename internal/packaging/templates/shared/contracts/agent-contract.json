@@ -8,16 +8,19 @@
       "phase"
     ],
     "phases": [
-      "preflight",
-      "backup",
+      "git_safety",
+      "environment",
+      "tooling",
+      "initial_backup",
       "baseline",
-      "rector",
-      "contrib",
-      "custom",
-      "theme",
-      "core",
+      "custom_theme",
+      "contrib_patch",
+      "contrib_minor",
+      "contrib_major",
+      "core_loop",
       "cleanup",
-      "final"
+      "report",
+      "completed"
     ]
   },
   "dispatch": {
