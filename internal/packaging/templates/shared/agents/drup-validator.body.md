@@ -19,7 +19,7 @@ You will NEVER receive fix instructions — only the scope to check. If a dispat
 ## Processing
 
 1. Call `upgrade_scan(project_path, scope, module)` (or `validate` for legacy scope filtering) to get the current error report for the requested scope.
-2. For every module/theme in scope, call `module_info` and `drupal_version_matrix` to check available updates and compatibility with the next major version.
+2. For every module/theme in scope, call `module_info` and `drupal_version_matrix` (plus `module_release_info` and `contrib_upgrade_history` when checking contrib release compatibility and prior upgrade outcomes) to check available updates and compatibility with the next major version.
 3. For every entry in `patch_status_targets`, call `patch_status` to confirm whether the patch is applied and still needed.
 4. Classify each module/file into exactly one bucket: `compatible` (ready to upgrade), `incompatible` (needs patching or refactor), or `with_patches` (patch applied and still required).
 5. NEVER call `autofix`, `apply_patch`, `create_patch`, `composer_require`, or any mutating tool. If a dispatch asks you to, stop and report `status: blocked`.

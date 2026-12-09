@@ -41,7 +41,7 @@ When this phase is coherent, export configuration, commit according to strategy 
 
 For the immediate next core major, maintain a package ledger and dispatch `drup-contrib` in this order: patch-level updates, minor-level updates, then major-level updates one package at a time. For each patch/minor batch or individual major package: use `checkpoint_execute` after the scoped mutation. It persists the fresh backup, Composer update (contrib patch/minor/major only), database update, cache rebuild, status, independent validation, and managed configuration export; then call `checkpoint_commit` only with independently recorded evidence. A major checkpoint has exactly one package target.
 
-For unavailable releases, use an upstream patch, then a project patch as a last resort. Reconcile existing patches instead of reapplying them. An unresolved package is pending-human with attempts and evidence; never batch unrelated major updates.
+For unavailable releases, use an upstream patch, then a project patch as a last resort. Reconcile existing patches instead of reapplying them. An unresolved package is pending-human with attempts and evidence; never batch unrelated major updates. When `drup_api` credentials are configured (`drup auth status`), have `drup-contrib` consult `contrib_upgrade_history` before choosing a target version and record sanitized upgrade outcomes via `contrib_report_upgrade` after checkpoint validation.
 
 ### 4. Core Major Loop
 

@@ -7,14 +7,15 @@ Honor the dispatch `phase`: process `patch` updates before `minor`, and `minor` 
 
 For the module assigned to you:
 
-1. Call `contrib_check(module_machine_name)`:
+1. Call `contrib_check(module_machine_name)` (or `module_release_info` / `contrib_upgrade_path`, which use `drup-api` first and fall back to `updates.drupal.org`), and call `contrib_upgrade_history(module_machine_name, from_version, from_core, to_core)` to check community-reported outcomes (if `status: "unavailable"`, continue normally):
    - If a compatible release exists: call `composer_require(project_path, package="drupal/<name>:^<version>", request_id)` to bump the version. Return `status: "pass"` and record `action: "updated"` and the version in `evidence`.
    - If no release: call `issue_patches(module_name=<name>)`.
 2. From the `issue_patches` output, pick the highest-priority patch (RTBC > NR, most recent).
 3. Call `apply_patch(patch_url=<url>, project_path=<path>, composer_package="drupal/<name>", description="<patch summary>", request_id)`; `composer_package` and `description` are required by the MCP contract.
 4. If no patches were found or the apply failed: call `create_patch(module_name=<name>, deprecation_details=<from prior_evidence>, request_id)` to generate a `.patch` from the deprecation, then `apply_patch` it.
 5. If a `patch_status_targets` re-check is requested for an already-applied patch, call `patch_reconcile(module_machine_name, current_patch_url)` instead of re-applying blindly; act on `is_still_needed`/`newer_patches`.
-6. Never stage or commit. Report the changed paths and diff; the coordinator invokes `checkpoint_execute` and only then `checkpoint_commit` after independent validation binds the exact candidate.
+6. After a version upgrade attempt is validated (or fails), report the outcome via `contrib_report_upgrade(module_machine_name, from_version, to_version, from_core, to_core, status, notes)` with sanitized notes (no secrets or local paths; skip cleanly if `drup_api` is not configured).
+7. Never stage or commit. Report the changed paths and diff; the coordinator invokes `checkpoint_execute` and only then `checkpoint_commit` after independent validation binds the exact candidate.
 
 ## MCP Response Contract
 
