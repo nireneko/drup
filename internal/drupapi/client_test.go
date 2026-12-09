@@ -10,37 +10,47 @@ import (
 	"testing"
 )
 
-func TestNoAPIKeySkipsNetworkCall(t *testing.T) {
+func TestPublicWorksWithoutAPIKey(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		w.WriteHeader(http.StatusOK)
+		if r.Header.Get(HeaderAPIKey) != "" {
+			t.Fatalf("expected no %s header on public tier", HeaderAPIKey)
+		}
+		_ = json.NewEncoder(w).Encode(VersionsResponse{
+			Core: "11",
+			Modules: []ModuleVersionResult{
+				{MachineName: "pathauto", Status: "releases_found", Found: true},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "", srv.Client())
+	resp, err := client.GetVersions(context.Background(), "11", []string{"pathauto"})
+	if err != nil || len(resp.Modules) != 1 || hits.Load() != 1 {
+		t.Fatalf("expected public tier success without key, got resp=%+v err=%v hits=%d", resp, err, hits.Load())
+	}
+}
+
+func TestPublicFailureWithoutAPIKeyReturnsErrNoAPIKey(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer srv.Close()
 
 	client := NewClient(srv.URL, "", srv.Client())
 	if _, err := client.GetVersions(context.Background(), "11", []string{"pathauto"}); !errors.Is(err, ErrNoAPIKey) {
-		t.Fatalf("expected ErrNoAPIKey for GetVersions, got %v", err)
+		t.Fatalf("expected ErrNoAPIKey after public failure without key, got %v", err)
 	}
-	if _, err := client.GetUpgrades(context.Background(), UpgradesQuery{Module: "commerce", FromVersion: "2.2.1"}); !errors.Is(err, ErrNoAPIKey) {
-		t.Fatalf("expected ErrNoAPIKey for GetUpgrades, got %v", err)
-	}
-	if _, err := client.ReportUpgrade(context.Background(), CreateUpgradeRequest{
-		MachineName: "commerce",
-		FromVersion: "2.2.1",
-		ToVersion:   "3.2.1",
-		FromCore:    "10",
-		ToCore:      "11",
-		Status:      "success",
-	}); !errors.Is(err, ErrNoAPIKey) {
-		t.Fatalf("expected ErrNoAPIKey for ReportUpgrade, got %v", err)
-	}
-	if hits.Load() != 0 {
-		t.Fatalf("expected 0 network calls without API key, got %d", hits.Load())
+	if hits.Load() != 1 {
+		t.Fatalf("expected exactly 1 public attempt (no auth retry without key), got %d", hits.Load())
 	}
 }
 
-func TestAuthFallbackTriesWithoutKeyThenWithXDrupKey(t *testing.T) {
+func TestAuthFallbackTriesPublicThenAuthenticatedBaseURL(t *testing.T) {
 	var seenHeaders []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get(HeaderAPIKey)
@@ -85,7 +95,8 @@ func TestAuthFallbackTriesWithoutKeyThenWithXDrupKey(t *testing.T) {
 	}))
 	defer srv304.Close()
 
-	client.baseURL = srv304.URL
+	client.publicBaseURL = srv304.URL
+	client.authBaseURL = srv304.URL
 	cachedResp, err := client.GetVersions(context.Background(), "11", []string{"pathauto"})
 	if err != nil {
 		t.Fatalf("GetVersions 304 failed: %v", err)

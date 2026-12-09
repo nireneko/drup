@@ -165,7 +165,11 @@ func realHandleContribReportUpgrade(args json.RawMessage) (json.RawMessage, erro
 		Notes:       params.Notes,
 	})
 	if err != nil {
-		return nil, err
+		return json.Marshal(map[string]any{
+			"status": "skipped",
+			"reason": err.Error(),
+			"module": params.Module,
+		})
 	}
 	return json.Marshal(rec)
 }

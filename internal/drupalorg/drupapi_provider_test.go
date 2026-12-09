@@ -12,8 +12,13 @@ import (
 
 func TestDrupAPIPrimaryAndFallbackToDrupalOrg(t *testing.T) {
 	var drupAPIHits atomic.Int32
+	var forcePublicFail atomic.Bool
 	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		drupAPIHits.Add(1)
+		if forcePublicFail.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		switch r.URL.Path {
 		case "/api/v1/drupal-modules/versions":
 			compat := "^10.3 || ^11"
@@ -118,7 +123,8 @@ func TestDrupAPIPrimaryAndFallbackToDrupalOrg(t *testing.T) {
 	}
 	cleanup()
 
-	// 2. Without API key, skips drup-api completely and falls back to updates.drupal.org.
+	// 2. When public drup-api fails and no API key is configured, skips auth retry and falls back to updates.drupal.org.
+	forcePublicFail.Store(true)
 	beforeAPIHits := drupAPIHits.Load()
 	cleanupNoKey := SetDrupAPIClientForTest(func() (*drupapi.Client, error) {
 		return drupapi.NewClient(apiSrv.URL, "", apiSrv.Client()), nil
@@ -129,8 +135,8 @@ func TestDrupAPIPrimaryAndFallbackToDrupalOrg(t *testing.T) {
 	if err != nil || batch["pathauto"] == nil || !batch["pathauto"].Found {
 		t.Fatalf("BatchModuleReleaseInfo fallback failed: batch=%+v err=%v", batch, err)
 	}
-	if drupAPIHits.Load() != beforeAPIHits {
-		t.Fatalf("expected 0 drup-api calls without key, got %d", drupAPIHits.Load()-beforeAPIHits)
+	if drupAPIHits.Load()-beforeAPIHits != 1 {
+		t.Fatalf("expected exactly 1 public drup-api attempt (no auth retry without key), got %d", drupAPIHits.Load()-beforeAPIHits)
 	}
 	if doHits.Load() == 0 {
 		t.Fatal("expected fallback call to updates.drupal.org")

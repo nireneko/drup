@@ -2,11 +2,12 @@
 // (https://drup-api.nireneko.com).
 //
 // Auth & fallback behavior:
-//   - If no API key is configured for drup_api in ~/.config/drup/credentials.json,
-//     requests immediately return ErrNoAPIKey without making any network call so
-//     callers jump straight to the updates.drupal.org fallback.
-//   - If an API key is configured, the client first attempts the request without
-//     the X-Drup-Key header; on 401/403 it retries with X-Drup-Key set.
+//  1. Public tier: always tries the public drup-api endpoint first without X-Drup-Key.
+//  2. Authenticated tier: if the public tier fails and an API key is configured
+//     for drup_api in ~/.config/drup/credentials.json, retries against the
+//     configured base_url with X-Drup-Key.
+//  3. If no API key is configured when the public tier fails, returns ErrNoAPIKey
+//     immediately without making a second request so callers fall back to updates.drupal.org.
 package drupapi
 
 import (
@@ -35,8 +36,8 @@ const (
 	maxResponseBytes = 4 << 20 // 4 MiB
 )
 
-// ErrNoAPIKey is returned immediately when drup_api has no configured API key.
-var ErrNoAPIKey = errors.New("drup_api: no API key configured")
+// ErrNoAPIKey is returned when the public tier fails and no drup_api key is configured.
+var ErrNoAPIKey = errors.New("drup_api: public tier failed and no API key configured")
 
 // Release describes a compatible published release returned by GET /versions.
 type Release struct {
@@ -119,15 +120,17 @@ type cachedVersions struct {
 
 // Client communicates with drup-api.nireneko.com.
 type Client struct {
-	baseURL    string
-	apiKey     string
-	httpClient *http.Client
+	publicBaseURL string
+	authBaseURL   string
+	apiKey        string
+	httpClient    *http.Client
 
 	cacheMu sync.RWMutex
 	cache   map[string]cachedVersions
 }
 
-// NewClient constructs a Client with explicit baseURL, apiKey, and http.Client.
+// NewClient constructs a Client with explicit baseURL (used for both public and
+// authenticated tiers), apiKey, and http.Client.
 func NewClient(baseURL, apiKey string, httpClient *http.Client) *Client {
 	if baseURL == "" {
 		baseURL = credentials.DefaultDrupAPIBaseURL
@@ -137,23 +140,40 @@ func NewClient(baseURL, apiKey string, httpClient *http.Client) *Client {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
 	return &Client{
-		baseURL:    baseURL,
-		apiKey:     strings.TrimSpace(apiKey),
-		httpClient: httpClient,
-		cache:      map[string]cachedVersions{},
+		publicBaseURL: baseURL,
+		authBaseURL:   baseURL,
+		apiKey:        strings.TrimSpace(apiKey),
+		httpClient:    httpClient,
+		cache:         map[string]cachedVersions{},
 	}
 }
 
-// NewClientFromCredentials loads drup_api settings from ~/.config/drup/credentials.json.
+// NewClientFromCredentials constructs a Client that always tries the hardcoded
+// public drup-api endpoint first and falls back to the configured drup_api
+// credentials (base_url + X-Drup-Key) if the public endpoint fails.
 func NewClientFromCredentials(httpClient *http.Client) (*Client, error) {
 	cfg, ok, err := credentials.Get(credentials.ProviderDrupAPI)
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
-		return NewClient(credentials.DefaultDrupAPIBaseURL, "", httpClient), nil
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
-	return NewClient(cfg.BaseURL, cfg.APIKey, httpClient), nil
+	authURL := credentials.DefaultDrupAPIBaseURL
+	apiKey := ""
+	if ok {
+		if cfg.BaseURL != "" {
+			authURL = strings.TrimRight(cfg.BaseURL, "/")
+		}
+		apiKey = strings.TrimSpace(cfg.APIKey)
+	}
+	return &Client{
+		publicBaseURL: credentials.DefaultDrupAPIBaseURL,
+		authBaseURL:   authURL,
+		apiKey:        apiKey,
+		httpClient:    httpClient,
+		cache:         map[string]cachedVersions{},
+	}, nil
 }
 
 // HasAPIKey reports whether the client is configured with a non-empty API key.
@@ -164,9 +184,6 @@ func (c *Client) HasAPIKey() bool {
 // GetVersions queries GET /api/v1/drupal-modules/versions, automatically chunking
 // requests into batches of MaxModulesPerVersionsRequest (20) and using ETag caching.
 func (c *Client) GetVersions(ctx context.Context, core string, modules []string) (*VersionsResponse, error) {
-	if !c.HasAPIKey() {
-		return nil, ErrNoAPIKey
-	}
 	core = strings.TrimSpace(core)
 	if core == "" {
 		return nil, fmt.Errorf("drupapi: core version is required")
@@ -207,7 +224,7 @@ func (c *Client) getVersionsBatch(ctx context.Context, core string, modules []st
 	q := url.Values{}
 	q.Set("core", core)
 	q.Set("modules", strings.Join(modules, ","))
-	endpoint := c.baseURL + "/api/v1/drupal-modules/versions?" + q.Encode()
+	pathAndQuery := "/api/v1/drupal-modules/versions?" + q.Encode()
 	cacheKey := core + "|" + strings.Join(modules, ",")
 
 	c.cacheMu.RLock()
@@ -219,7 +236,7 @@ func (c *Client) getVersionsBatch(ctx context.Context, core string, modules []st
 		extraHeaders["If-None-Match"] = cached.etag
 	}
 
-	status, etag, body, err := c.doWithAuthFallback(ctx, http.MethodGet, endpoint, nil, extraHeaders)
+	status, etag, body, err := c.doWithAuthFallback(ctx, http.MethodGet, pathAndQuery, nil, extraHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -245,9 +262,6 @@ func (c *Client) getVersionsBatch(ctx context.Context, core string, modules []st
 
 // GetUpgrades queries GET /api/v1/drupal-modules/upgrades.
 func (c *Client) GetUpgrades(ctx context.Context, query UpgradesQuery) (*UpgradesResponse, error) {
-	if !c.HasAPIKey() {
-		return nil, ErrNoAPIKey
-	}
 	module := strings.TrimSpace(strings.ToLower(query.Module))
 	fromVer := strings.TrimSpace(query.FromVersion)
 	if module == "" || fromVer == "" {
@@ -267,8 +281,8 @@ func (c *Client) GetUpgrades(ctx context.Context, query UpgradesQuery) (*Upgrade
 		q.Set("limit", strconv.Itoa(query.Limit))
 	}
 
-	endpoint := c.baseURL + "/api/v1/drupal-modules/upgrades?" + q.Encode()
-	status, _, body, err := c.doWithAuthFallback(ctx, http.MethodGet, endpoint, nil, nil)
+	pathAndQuery := "/api/v1/drupal-modules/upgrades?" + q.Encode()
+	status, _, body, err := c.doWithAuthFallback(ctx, http.MethodGet, pathAndQuery, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -285,9 +299,6 @@ func (c *Client) GetUpgrades(ctx context.Context, query UpgradesQuery) (*Upgrade
 
 // ReportUpgrade submits a module upgrade outcome to POST /api/v1/drupal-modules/upgrades.
 func (c *Client) ReportUpgrade(ctx context.Context, req CreateUpgradeRequest) (*UpgradeRecord, error) {
-	if !c.HasAPIKey() {
-		return nil, ErrNoAPIKey
-	}
 	req.MachineName = strings.TrimSpace(strings.ToLower(req.MachineName))
 	if req.MachineName == "" || req.FromVersion == "" || req.ToVersion == "" || req.FromCore == "" || req.ToCore == "" {
 		return nil, fmt.Errorf("drupapi: machine_name, from_version, to_version, from_core, and to_core are required")
@@ -305,8 +316,8 @@ func (c *Client) ReportUpgrade(ctx context.Context, req CreateUpgradeRequest) (*
 		return nil, fmt.Errorf("drupapi encode /upgrades: %w", err)
 	}
 
-	endpoint := c.baseURL + "/api/v1/drupal-modules/upgrades"
-	status, _, body, err := c.doWithAuthFallback(ctx, http.MethodPost, endpoint, payload, map[string]string{
+	pathAndQuery := "/api/v1/drupal-modules/upgrades"
+	status, _, body, err := c.doWithAuthFallback(ctx, http.MethodPost, pathAndQuery, payload, map[string]string{
 		"Content-Type": "application/json",
 	})
 	if err != nil {
@@ -323,21 +334,38 @@ func (c *Client) ReportUpgrade(ctx context.Context, req CreateUpgradeRequest) (*
 	return &rec, nil
 }
 
-// doWithAuthFallback tries the request without X-Drup-Key first, and retries once
-// with X-Drup-Key when the server responds 401 or 403.
-func (c *Client) doWithAuthFallback(ctx context.Context, method, endpoint string, body []byte, extraHeaders map[string]string) (int, string, []byte, error) {
+// doWithAuthFallback tries the public endpoint without X-Drup-Key first; if it
+// fails (transport error or non-2xx/304 status) and an API key is configured,
+// retries against authBaseURL with X-Drup-Key. Without an API key, returns
+// ErrNoAPIKey immediately so callers fall back to updates.drupal.org.
+func (c *Client) doWithAuthFallback(ctx context.Context, method, pathAndQuery string, body []byte, extraHeaders map[string]string) (int, string, []byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	status, etag, respBody, err := c.doOnce(ctx, method, endpoint, body, extraHeaders, false)
-	if err != nil {
-		return 0, "", nil, err
+	var pubErr error
+	var pubStatus int
+	if c.publicBaseURL != "" {
+		status, etag, respBody, err := c.doOnce(ctx, method, c.publicBaseURL+pathAndQuery, body, extraHeaders, false)
+		if err == nil && isSuccessOrNotModified(status) {
+			return status, etag, respBody, nil
+		}
+		pubErr = err
+		pubStatus = status
 	}
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return c.doOnce(ctx, method, endpoint, body, extraHeaders, true)
+
+	if !c.HasAPIKey() {
+		if pubErr != nil {
+			return pubStatus, "", nil, fmt.Errorf("%w: %v", ErrNoAPIKey, pubErr)
+		}
+		return pubStatus, "", nil, fmt.Errorf("%w (HTTP %d)", ErrNoAPIKey, pubStatus)
 	}
-	return status, etag, respBody, nil
+
+	return c.doOnce(ctx, method, c.authBaseURL+pathAndQuery, body, extraHeaders, true)
+}
+
+func isSuccessOrNotModified(status int) bool {
+	return (status >= 200 && status < 300) || status == http.StatusNotModified
 }
 
 func (c *Client) doOnce(ctx context.Context, method, endpoint string, body []byte, extraHeaders map[string]string, withKey bool) (int, string, []byte, error) {

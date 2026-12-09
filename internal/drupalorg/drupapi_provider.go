@@ -4,11 +4,17 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"testing"
 
 	"github.com/nireneko/drup/internal/drupapi"
 )
 
 var getDrupAPIClient = func() (*drupapi.Client, error) {
+	// Never hit live drup-api.nireneko.com from unit tests unless explicitly
+	// injected via SetDrupAPIClientForTest.
+	if testing.Testing() {
+		return nil, nil
+	}
 	return drupapi.NewClientFromCredentials(HTTPClient)
 }
 
@@ -25,7 +31,7 @@ func tryDrupAPIVersions(core string, modules []string) (*drupapi.VersionsRespons
 		return nil, false
 	}
 	client, err := getDrupAPIClient()
-	if err != nil || client == nil || !client.HasAPIKey() {
+	if err != nil || client == nil {
 		return nil, false
 	}
 	resp, err := client.GetVersions(context.Background(), core, modules)
@@ -147,7 +153,7 @@ func BatchModuleReleaseInfo(coreVersion string, modules []string) (map[string]*R
 		if name == "" {
 			continue
 		}
-		res, err := ModuleReleaseInfo(name, coreVersion)
+		res, err := moduleReleaseInfoFromDrupalOrg(name, coreVersion)
 		if err != nil {
 			return nil, err
 		}

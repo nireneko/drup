@@ -748,6 +748,10 @@ func ModuleReleaseInfo(module, coreVersion string) (*ReleaseInfoResult, error) {
 	if res, ok := moduleReleaseInfoViaDrupAPI(module, coreVersion); ok {
 		return res, nil
 	}
+	return moduleReleaseInfoFromDrupalOrg(module, coreVersion)
+}
+
+func moduleReleaseInfoFromDrupalOrg(module, coreVersion string) (*ReleaseInfoResult, error) {
 	// The versioned endpoint only exposes the historical 8.x/9.x branch for
 	// Drupal 10 and 11. Use the current feed, then apply the Composer
 	// compatibility constraint locally so ^10.3 || ^11 includes every 11.x.
