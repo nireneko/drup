@@ -112,8 +112,10 @@ func toolAllowed(run Run, tool string) bool {
 		return containsAction(run.Confirmations, ActionConfirmRestore)
 	}
 	switch tool {
-	case "checkpoint_execute":
+	case "checkpoint_execute", "checkpoint_commit":
 		return checkpointPhase(run.Phase)
+	case "test_backup_delete":
+		return run.Phase == PhaseInitialBackup || run.Phase == PhaseCleanup || run.Phase == PhaseReport
 	case "prepare_upgrade_status":
 		return run.Phase == PhaseTooling
 	case "autofix", "create_patch", "custom_compat_fix":

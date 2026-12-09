@@ -462,3 +462,41 @@ func TestValidateMutationBlocksIncompleteRestoreJournal(t *testing.T) {
 		t.Fatalf("ValidateMutation() error = %v, want incomplete restore interlock", err)
 	}
 }
+
+func TestValidateMutation_AllowsCheckpointCommitAndBackupDeleteInExpectedPhases(t *testing.T) {
+	root := t.TempDir()
+	store := NewStore(root)
+	run, err := store.Create(CreateInput{ID: "run-1", TargetMajor: 11})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ValidateMutation(run.ID, root, "checkpoint_commit"); !errors.Is(err, ErrMutationNotAllowed) {
+		t.Fatalf("checkpoint_commit in git_safety = %v, want ErrMutationNotAllowed", err)
+	}
+	if _, err := store.ValidateMutation(run.ID, root, "test_backup_delete"); !errors.Is(err, ErrMutationNotAllowed) {
+		t.Fatalf("test_backup_delete in git_safety = %v, want ErrMutationNotAllowed", err)
+	}
+
+	// Advance to initial_backup: test_backup_delete is allowed.
+	for _, action := range []Action{ActionRecordGitSafety, ActionRecordEnvironment, ActionRecordTooling} {
+		if run, err = store.Record(run.ID, RecordInput{Action: action, Kind: "check", Summary: "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.ValidateMutation(run.ID, root, "test_backup_delete"); err != nil {
+		t.Fatalf("test_backup_delete in initial_backup: %v", err)
+	}
+
+	// Advance to custom_theme (a checkpoint phase): checkpoint_commit is allowed, test_backup_delete is not.
+	for _, action := range []Action{ActionRecordInitialBackup, ActionRecordBaseline} {
+		if run, err = store.Record(run.ID, RecordInput{Action: action, Kind: "check", Summary: "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.ValidateMutation(run.ID, root, "checkpoint_commit"); err != nil {
+		t.Fatalf("checkpoint_commit in custom_theme: %v", err)
+	}
+	if _, err := store.ValidateMutation(run.ID, root, "test_backup_delete"); !errors.Is(err, ErrMutationNotAllowed) {
+		t.Fatalf("test_backup_delete in custom_theme = %v, want ErrMutationNotAllowed", err)
+	}
+}
