@@ -1,11 +1,9 @@
 package app
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -150,23 +148,13 @@ func TestRunUninstall_DryRunOutput(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, ".claude", "skills", "drup"), 0o755)
 	os.WriteFile(filepath.Join(home, ".claude", "skills", "drup", "SKILL.md"), []byte("# skill"), 0o644)
 
-	// Capture stdout.
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	err := RunUninstall([]string{"--dry-run"})
-
-	w.Close()
-	os.Stdout = oldStdout
-
+	var err error
+	output := captureStdout(t, func() {
+		err = RunUninstall([]string{"--dry-run"})
+	})
 	if err != nil {
 		t.Fatalf("RunUninstall --dry-run error: %v", err)
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
 
 	// Verify dry-run output mentions paths.
 	if !strings.Contains(output, "Dry-run mode") {
@@ -201,23 +189,13 @@ func TestRunUninstall_ForceWithMissingState(t *testing.T) {
 		return filepath.Join(t.TempDir(), "drup"), nil
 	}
 
-	// Capture stderr for warning check.
-	oldStderr := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-
-	err := RunUninstall([]string{"--force"})
-
-	w.Close()
-	os.Stderr = oldStderr
-
+	var err error
+	stderrOutput := captureStderr(t, func() {
+		err = RunUninstall([]string{"--force"})
+	})
 	if err != nil {
 		t.Fatalf("RunUninstall --force should not error with missing state: %v", err)
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	stderrOutput := buf.String()
 
 	if !strings.Contains(stderrOutput, "Warning") {
 		t.Errorf("--force with missing state should print warning, got: %s", stderrOutput)
@@ -254,24 +232,14 @@ func TestRunUninstall_SelfRemovalError(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, ".claude", "skills", "drup"), 0o755)
 	os.WriteFile(filepath.Join(home, ".claude", "skills", "drup", "SKILL.md"), []byte("# skill"), 0o644)
 
-	// Capture stderr.
-	oldStderr := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-
-	err := RunUninstall([]string{"--force"})
-
-	w.Close()
-	os.Stderr = oldStderr
-
+	var err error
+	stderrOutput := captureStderr(t, func() {
+		err = RunUninstall([]string{"--force"})
+	})
 	// Should NOT panic or return error — self-removal failure is a warning.
 	if err != nil {
 		t.Fatalf("RunUninstall should not error on self-removal failure: %v", err)
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	stderrOutput := buf.String()
 
 	if !strings.Contains(stderrOutput, "Could not remove binary") {
 		t.Errorf("should warn about binary removal failure, got: %s", stderrOutput)
@@ -384,23 +352,13 @@ func TestRunUpgradeCore_AlreadyAtTarget(t *testing.T) {
 	composerJSON := `{"require":{"drupal/core-recommended":"^11.0"}}`
 	os.WriteFile(filepath.Join(dir, "composer.json"), []byte(composerJSON), 0o644)
 
-	// Capture stdout for JSON output.
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	err := RunUpgradeCore([]string{"11"})
-
-	w.Close()
-	os.Stdout = oldStdout
-
+	var err error
+	output := captureStdout(t, func() {
+		err = RunUpgradeCore([]string{"11"})
+	})
 	if err != nil {
 		t.Fatalf("RunUpgradeCore error: %v", err)
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
 
 	if !strings.Contains(output, "already") {
 		t.Errorf("output = %q, want 'already at target' message", output)
@@ -459,22 +417,13 @@ func TestRunUpgradeCore_DryRunOutput(t *testing.T) {
 	composerJSON := `{"require":{"drupal/core-recommended":"^10.3"}}`
 	os.WriteFile(filepath.Join(dir, "composer.json"), []byte(composerJSON), 0o644)
 
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	err := RunUpgradeCore([]string{"11", "--dry-run"})
-
-	w.Close()
-	os.Stdout = oldStdout
-
+	var err error
+	output := captureStdout(t, func() {
+		err = RunUpgradeCore([]string{"11", "--dry-run"})
+	})
 	if err != nil {
 		t.Fatalf("RunUpgradeCore --dry-run error: %v", err)
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
 
 	// Parse JSON output.
 	var result map[string]interface{}
@@ -644,25 +593,13 @@ func TestRunUpgradeCore_Integration(t *testing.T) {
 		}
 	}
 
-	// Capture stdout.
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	err := RunUpgradeCore([]string{"11"})
-
-	w.Close()
-	os.Stdout = oldStdout
-
+	var err error
+	output := captureStdout(t, func() {
+		err = RunUpgradeCore([]string{"11"})
+	})
 	if err != nil {
-		var buf bytes.Buffer
-		io.Copy(&buf, r)
-		t.Fatalf("RunUpgradeCore error: %v\noutput: %s", err, buf.String())
+		t.Fatalf("RunUpgradeCore error: %v\noutput: %s", err, output)
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
 
 	// Verify the composer calls by what they are, not by position: the
 	// command also authorizes the plugins the new major pulls in, and pinning
@@ -900,23 +837,13 @@ func TestRunScan_PlainTextParsing(t *testing.T) {
 	}
 	defer func() { drupexec.RunWithEnv = origRun }()
 
-	// Capture stdout.
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	err := RunScan(dir)
-
-	w.Close()
-	os.Stdout = oldStdout
-
+	var err error
+	output := captureStdout(t, func() {
+		err = RunScan(dir)
+	})
 	if err != nil {
 		t.Fatalf("RunScan error: %v", err)
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
 
 	// Verify JSON output contains expected data.
 	var result map[string]interface{}
@@ -1028,23 +955,13 @@ func TestRunValidate_CleanProject(t *testing.T) {
 	}
 	defer func() { drupexec.RunWithEnv = origRun }()
 
-	// Capture stdout.
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	err := RunValidate([]string{"/tmp/test-project"})
-
-	w.Close()
-	os.Stdout = oldStdout
-
+	var err error
+	output := captureStdout(t, func() {
+		err = RunValidate([]string{"/tmp/test-project"})
+	})
 	if err != nil {
 		t.Fatalf("RunValidate error: %v", err)
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
 
 	var result map[string]interface{}
 	if err := json.Unmarshal([]byte(output), &result); err != nil {
@@ -1069,24 +986,14 @@ func TestRunValidate_ErrorsRemain(t *testing.T) {
 	}
 	defer func() { drupexec.RunWithEnv = origRun }()
 
-	// Capture stdout.
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	err := RunValidate([]string{"/tmp/test-project"})
-
-	w.Close()
-	os.Stdout = oldStdout
-
+	var err error
+	output := captureStdout(t, func() {
+		err = RunValidate([]string{"/tmp/test-project"})
+	})
 	// Should return error (exit 1) when errors remain.
 	if err == nil {
 		t.Fatal("expected error for remaining errors, got nil")
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
 
 	var result map[string]interface{}
 	if err := json.Unmarshal([]byte(output), &result); err != nil {
@@ -1250,23 +1157,13 @@ func TestRunReport_PopulatesRealData(t *testing.T) {
 	}
 	defer func() { doValidateFn = origDoValidate }()
 
-	// Capture stdout
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	err := RunReport(dir)
-
-	w.Close()
-	os.Stdout = oldStdout
-
+	var err error
+	output := captureStdout(t, func() {
+		err = RunReport(dir)
+	})
 	if err != nil {
 		t.Fatalf("RunReport error: %v", err)
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
 
 	// Verify report files were created
 	jsonPath := filepath.Join(dir, "drup-report.json")
@@ -1345,23 +1242,13 @@ func TestRunScan_ExitCode3WithFindings(t *testing.T) {
 	}
 	defer func() { drupexec.RunWithEnv = origRun }()
 
-	// Capture stdout.
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	err := RunScan(dir)
-
-	w.Close()
-	os.Stdout = oldStdout
-
+	var err error
+	output := captureStdout(t, func() {
+		err = RunScan(dir)
+	})
 	if err != nil {
 		t.Fatalf("RunScan should succeed with exit code 3 and valid stdout: %v", err)
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
 
 	var result map[string]interface{}
 	if err := json.Unmarshal([]byte(output), &result); err != nil {
@@ -1499,26 +1386,16 @@ func TestRunScan_EmptyCustomDirs_SkipBypass(t *testing.T) {
 	}
 	defer func() { drupexec.RunWithEnv = origRun }()
 
-	// Capture stdout.
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	err := RunScan(dir)
-
-	w.Close()
-	os.Stdout = oldStdout
-
+	var err error
+	output := captureStdout(t, func() {
+		err = RunScan(dir)
+	})
 	if err != nil {
 		t.Fatalf("RunScan error: %v", err)
 	}
 	if drushCalled {
 		t.Error("drush should NOT be called when both custom dirs are empty")
 	}
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
 
 	var result map[string]interface{}
 	if err := json.Unmarshal([]byte(output), &result); err != nil {
@@ -1551,14 +1428,9 @@ func TestRunScan_CustomModulesExist_ProceedsNormally(t *testing.T) {
 	}
 	defer func() { drupexec.RunWithEnv = origRun }()
 
-	oldStdout := os.Stdout
-	_, w, _ := os.Pipe()
-	os.Stdout = w
-
-	_ = RunScan(dir)
-
-	w.Close()
-	os.Stdout = oldStdout
+	captureStdout(t, func() {
+		_ = RunScan(dir)
+	})
 
 	if !drushCalled {
 		t.Error("drush should be called when custom modules exist")
@@ -1792,15 +1664,10 @@ func TestRunInit(t *testing.T) {
 			getwdFn = func() (string, error) { return dir, nil }
 			defer func() { getwdFn = orig }()
 
-			// Capture stdout.
-			oldStdout := os.Stdout
-			_, w, _ := os.Pipe()
-			os.Stdout = w
-
-			err := RunInit(nil)
-
-			w.Close()
-			os.Stdout = oldStdout
+			var err error
+			captureStdout(t, func() {
+				err = RunInit(nil)
+			})
 
 			if tt.wantErr && err == nil {
 				t.Fatal("expected error, got nil")
@@ -1962,17 +1829,10 @@ func TestInstallAgents_ReportsSyncFileResultsAlongsideFailures(t *testing.T) {
 		&installer.CodexAdapter{HomeDir: home},
 	}
 
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	succeeded, failures := installAgents(agents, filepath.Join(home, "bin", "drup"), "sync", false, nil)
-
-	w.Close()
-	os.Stdout = oldStdout
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
+	var succeeded, failures []string
+	output := captureStdout(t, func() {
+		succeeded, failures = installAgents(agents, filepath.Join(home, "bin", "drup"), "sync", false, nil)
+	})
 
 	if len(succeeded) != 1 || succeeded[0] != "codex" {
 		t.Fatalf("succeeded = %v, want [codex]", succeeded)
@@ -2004,24 +1864,6 @@ func withFakeHome(t *testing.T) string {
 		}
 	}
 	return home
-}
-
-// captureStdout redirects os.Stdout for the duration of fn and returns
-// everything it wrote.
-func captureStdout(t *testing.T, fn func()) string {
-	t.Helper()
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-	fn()
-	w.Close()
-	os.Stdout = old
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	return buf.String()
 }
 
 // --- drup install/sync --locked reachable from the real CLI entry point
@@ -2348,19 +2190,14 @@ func TestRunUpgradeCore_ConstraintAtTargetButOldCoreInstalledIsPlanNoOp(t *testi
 	// The lock still holds the previous major, exactly as after a failed update.
 	os.WriteFile(filepath.Join(dir, "composer.lock"), []byte(`{"packages":[{"name":"drupal/core","version":"10.5.10"}]}`), 0o644)
 
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-	err := RunUpgradeCore([]string{"11.4.4", "--allow-dirty"})
-	w.Close()
-	os.Stdout = oldStdout
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-
+	var err error
+	output := captureStdout(t, func() {
+		err = RunUpgradeCore([]string{"11.4.4", "--allow-dirty"})
+	})
 	if err != nil {
 		t.Fatalf("RunUpgradeCore error: %v", err)
 	}
-	if !strings.Contains(buf.String(), `"already_at_target": true`) {
-		t.Errorf("output = %s, want typed plan no-op", buf.String())
+	if !strings.Contains(output, `"already_at_target": true`) {
+		t.Errorf("output = %s, want typed plan no-op", output)
 	}
 }

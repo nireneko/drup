@@ -71,10 +71,26 @@ func TestWireMCPTools_DescriptorRefuseToolsCannotBypassSessionGuard(t *testing.T
 	}
 }
 
-func TestRealHandleContribCheck_InvalidJSON(t *testing.T) {
-	_, err := realHandleContribCheck(json.RawMessage(`{invalid`))
-	if err == nil {
-		t.Error("expected error for invalid JSON, got nil")
+func TestRealHandlers_InvalidJSON(t *testing.T) {
+	handlers := map[string]func(json.RawMessage) (json.RawMessage, error){
+		"contrib_check":      realHandleContribCheck,
+		"apply_patch":        realHandleApplyPatch,
+		"validate":           realHandleValidate,
+		"create_patch":       realHandleCreatePatch,
+		"scan":               realHandleScan,
+		"autofix":            realHandleAutofix,
+		"detect_env":         realHandleDetectEnv,
+		"generate_report":    realHandleGenerateReport,
+		"core_upgrade_check": realHandleCoreUpgradeCheck,
+		"core_upgrade_apply": realHandleCoreUpgradeApply,
+		"patch_reconcile":    realHandlePatchReconcile,
+	}
+	for name, fn := range handlers {
+		t.Run(name, func(t *testing.T) {
+			if _, err := fn(json.RawMessage(`{invalid`)); err == nil {
+				t.Errorf("%s: expected error for invalid JSON, got nil", name)
+			}
+		})
 	}
 }
 
@@ -82,41 +98,6 @@ func TestRealHandleIssuePatches_MissingParams(t *testing.T) {
 	_, err := realHandleIssuePatches(json.RawMessage(`{}`))
 	if err == nil {
 		t.Error("expected error for missing module_name and issue_nid, got nil")
-	}
-}
-
-func TestRealHandleApplyPatch_InvalidJSON(t *testing.T) {
-	_, err := realHandleApplyPatch(json.RawMessage(`{invalid`))
-	if err == nil {
-		t.Error("expected error for invalid JSON, got nil")
-	}
-}
-
-func TestRealHandleValidate_InvalidJSON(t *testing.T) {
-	_, err := realHandleValidate(json.RawMessage(`{invalid`))
-	if err == nil {
-		t.Error("expected error for invalid JSON, got nil")
-	}
-}
-
-func TestRealHandleCreatePatch_InvalidJSON(t *testing.T) {
-	_, err := realHandleCreatePatch(json.RawMessage(`{invalid`))
-	if err == nil {
-		t.Error("expected error for invalid JSON, got nil")
-	}
-}
-
-func TestRealHandleScan_InvalidJSON(t *testing.T) {
-	_, err := realHandleScan(json.RawMessage(`{invalid`))
-	if err == nil {
-		t.Error("expected error for invalid JSON, got nil")
-	}
-}
-
-func TestRealHandleAutofix_InvalidJSON(t *testing.T) {
-	_, err := realHandleAutofix(json.RawMessage(`{invalid`))
-	if err == nil {
-		t.Error("expected error for invalid JSON, got nil")
 	}
 }
 
@@ -540,13 +521,6 @@ func TestDrupalVersionMatrix_UnknownVersion(t *testing.T) {
 	}
 }
 
-func TestDetectEnv_InvalidJSON(t *testing.T) {
-	_, err := realHandleDetectEnv(json.RawMessage(`{invalid`))
-	if err == nil {
-		t.Error("expected error for invalid JSON, got nil")
-	}
-}
-
 func TestDetectEnv_EmptyProjectPath(t *testing.T) {
 	_, err := realHandleDetectEnv(json.RawMessage(`{}`))
 	if err == nil {
@@ -595,13 +569,6 @@ func TestModuleReleaseInfo_InvalidCoreVersion(t *testing.T) {
 	_, err := realHandleModuleReleaseInfo(json.RawMessage(`{"module_machine_name":"token","core_version":"abc"}`))
 	if err == nil {
 		t.Error("expected error for invalid core_version, got nil")
-	}
-}
-
-func TestGenerateReport_InvalidJSON(t *testing.T) {
-	_, err := realHandleGenerateReport(json.RawMessage(`{invalid`))
-	if err == nil {
-		t.Error("expected error for invalid JSON, got nil")
 	}
 }
 
@@ -839,13 +806,6 @@ func TestUpgradeScan_ExecTimeout_ReturnsErrorPromptly(t *testing.T) {
 
 // --- core_upgrade_check ---
 
-func TestCoreUpgradeCheck_InvalidJSON(t *testing.T) {
-	_, err := realHandleCoreUpgradeCheck(json.RawMessage(`{invalid`))
-	if err == nil {
-		t.Error("expected error for invalid JSON, got nil")
-	}
-}
-
 func TestCoreUpgradeCheck_MissingProjectPath(t *testing.T) {
 	_, err := realHandleCoreUpgradeCheck(json.RawMessage(`{}`))
 	if err == nil {
@@ -891,13 +851,6 @@ func TestCoreUpgradeCheck_UnsupportedEnvironment(t *testing.T) {
 }
 
 // --- core_upgrade_apply ---
-
-func TestCoreUpgradeApply_InvalidJSON(t *testing.T) {
-	_, err := realHandleCoreUpgradeApply(json.RawMessage(`{invalid`))
-	if err == nil {
-		t.Error("expected error for invalid JSON, got nil")
-	}
-}
 
 func TestCoreUpgradeApply_MissingProjectPath(t *testing.T) {
 	_, err := realHandleCoreUpgradeApply(json.RawMessage(`{"target_version":"11.0.9"}`))
@@ -1004,13 +957,6 @@ func runGitCmd(t *testing.T, dir string, args ...string) {
 }
 
 // --- patch_reconcile ---
-
-func TestPatchReconcile_InvalidJSON(t *testing.T) {
-	_, err := realHandlePatchReconcile(json.RawMessage(`{invalid`))
-	if err == nil {
-		t.Error("expected error for invalid JSON, got nil")
-	}
-}
 
 func TestPatchReconcile_InvalidModuleName(t *testing.T) {
 	args := json.RawMessage(`{"module_machine_name":"INVALID","current_patch_url":"https://www.drupal.org/node/1"}`)
