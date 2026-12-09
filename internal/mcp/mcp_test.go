@@ -2,45 +2,69 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nireneko/drup/internal/metrics"
 	"github.com/nireneko/drup/internal/operation"
 )
 
-func TestServer_HandleRequest_Scan(t *testing.T) {
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      1,
-		Method:  "tools/call",
-		Params: json.RawMessage(`{
-			"name": "scan",
-			"arguments": {"project_path": "/tmp/test"}
-		}`),
-	}
+func connectTestClient(t *testing.T, server *Server) *sdkmcp.ClientSession {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 
+	st, ct := sdkmcp.NewInMemoryTransports()
+	if _, err := server.sdk.Connect(ctx, st, nil); err != nil {
+		t.Fatalf("server.Connect error: %v", err)
+	}
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-client", Version: "1.0"}, nil)
+	session, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client.Connect error: %v", err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+func decodeEnvelopeResult(t *testing.T, res *sdkmcp.CallToolResult) Envelope {
+	t.Helper()
+	if len(res.Content) != 1 {
+		t.Fatalf("content len = %d, want 1", len(res.Content))
+	}
+	tc, ok := res.Content[0].(*sdkmcp.TextContent)
+	if !ok {
+		t.Fatalf("content[0] is %T, want *sdkmcp.TextContent", res.Content[0])
+	}
+	var env Envelope
+	if err := json.Unmarshal([]byte(tc.Text), &env); err != nil {
+		t.Fatalf("invalid envelope JSON: %v", err)
+	}
+	return env
+}
+
+func TestServer_HandleRequest_Scan(t *testing.T) {
 	var buf bytes.Buffer
 	server := NewServer(&buf, "test")
+	session := connectTestClient(t, server)
 
-	err := server.handleRequest(req)
+	res, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
+		Name:      "scan",
+		Arguments: map[string]any{"project_path": "/tmp/test"},
+	})
 	if err != nil {
-		t.Fatalf("handleRequest error: %v", err)
+		t.Fatalf("CallTool error: %v", err)
 	}
-
-	// Parse response.
-	var resp JSONRPCResponse
-	if err := json.Unmarshal(buf.Bytes(), &resp); err != nil {
-		t.Fatalf("invalid response JSON: %v", err)
-	}
-
-	if resp.Error != nil {
-		t.Errorf("unexpected error: %v", resp.Error)
+	env := decodeEnvelopeResult(t, res)
+	if env.Status == "" {
+		t.Error("expected non-empty envelope status")
 	}
 }
 
@@ -57,94 +81,35 @@ func TestWrapInEnvelope_DistinguishesUnknownAndPayloadFailure(t *testing.T) {
 }
 
 func TestServer_HandleRequest_UnknownTool(t *testing.T) {
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      2,
-		Method:  "tools/call",
-		Params: json.RawMessage(`{
-			"name": "nonexistent",
-			"arguments": {}
-		}`),
-	}
-
 	var buf bytes.Buffer
 	server := NewServer(&buf, "test")
+	session := connectTestClient(t, server)
 
-	err := server.handleRequest(req)
-	if err != nil {
-		t.Fatalf("handleRequest error: %v", err)
-	}
-
-	var resp JSONRPCResponse
-	json.Unmarshal(buf.Bytes(), &resp)
-
-	if resp.Error == nil {
+	_, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
+		Name:      "nonexistent",
+		Arguments: map[string]any{},
+	})
+	if err == nil {
 		t.Error("expected error for unknown tool, got nil")
-	}
-	if resp.Error.Code != -32601 {
-		t.Errorf("error code = %d, want -32601", resp.Error.Code)
-	}
-}
-
-func TestServer_HandleRequest_InvalidJSON(t *testing.T) {
-	var buf bytes.Buffer
-	server := NewServer(&buf, "test")
-
-	// Simulate invalid JSON input.
-	err := server.handleRaw([]byte("{invalid"))
-	if err != nil {
-		t.Fatalf("handleRaw error: %v", err)
-	}
-
-	var resp JSONRPCResponse
-	json.Unmarshal(buf.Bytes(), &resp)
-
-	if resp.Error == nil {
-		t.Error("expected parse error, got nil")
-	}
-	if resp.Error.Code != -32700 {
-		t.Errorf("error code = %d, want -32700", resp.Error.Code)
 	}
 }
 
 func TestServer_HandleRequest_ModuleReleaseInfoInvalidParamsReturnsEnvelopeFail(t *testing.T) {
-	// Handler errors are now wrapped in {status:"fail"} envelopes, NOT
-	// JSON-RPC errors. This test verifies the new behavior.
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      42,
-		Method:  "tools/call",
-		Params: json.RawMessage(`{
-			"name": "module_release_info",
-			"arguments": {"module_machine_name": "Bad-Name"}
-		}`),
-	}
-
 	var buf bytes.Buffer
 	server := NewServer(&buf, "test")
 	server.RegisterTool("module_release_info", func(args json.RawMessage) (json.RawMessage, error) {
 		return nil, fmt.Errorf("invalid module machine name: Bad-Name")
 	})
+	session := connectTestClient(t, server)
 
-	if err := server.handleRequest(req); err != nil {
-		t.Fatalf("handleRequest error: %v", err)
+	res, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
+		Name:      "module_release_info",
+		Arguments: map[string]any{"module_machine_name": "Bad-Name"},
+	})
+	if err != nil {
+		t.Fatalf("handler error should be envelope fail, not protocol error: %v", err)
 	}
-
-	var resp JSONRPCResponse
-	if err := json.Unmarshal(buf.Bytes(), &resp); err != nil {
-		t.Fatalf("invalid response JSON: %v", err)
-	}
-
-	// Should NOT be a JSON-RPC error.
-	if resp.Error != nil {
-		t.Fatalf("handler error should be envelope fail, not JSON-RPC error: %v", resp.Error)
-	}
-
-	// Should be an envelope with status:"fail".
-	var envelope Envelope
-	if err := json.Unmarshal(resp.Result, &envelope); err != nil {
-		t.Fatalf("invalid envelope: %v", err)
-	}
+	envelope := decodeEnvelopeResult(t, res)
 	if envelope.Status != "fail" {
 		t.Errorf("status = %q, want %q", envelope.Status, "fail")
 	}
@@ -154,39 +119,16 @@ func TestServer_HandleRequest_ModuleReleaseInfoInvalidParamsReturnsEnvelopeFail(
 }
 
 func TestServer_ListTools(t *testing.T) {
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      3,
-		Method:  "tools/list",
-	}
-
 	var buf bytes.Buffer
 	server := NewServer(&buf, "test")
+	session := connectTestClient(t, server)
 
-	err := server.handleRequest(req)
+	res, err := session.ListTools(context.Background(), nil)
 	if err != nil {
-		t.Fatalf("handleRequest error: %v", err)
+		t.Fatalf("ListTools error: %v", err)
 	}
-
-	var resp JSONRPCResponse
-	json.Unmarshal(buf.Bytes(), &resp)
-
-	if resp.Error != nil {
-		t.Errorf("unexpected error: %v", resp.Error)
-	}
-
-	// Check that result contains tools.
-	var result map[string]interface{}
-	if err := json.Unmarshal(resp.Result, &result); err != nil {
-		t.Fatalf("invalid result: %v", err)
-	}
-
-	tools, ok := result["tools"].([]interface{})
-	if !ok {
-		t.Fatal("missing tools array in result")
-	}
-	if len(tools) != 43 {
-		t.Errorf("len(tools) = %d, want 43", len(tools))
+	if len(res.Tools) != 43 {
+		t.Errorf("len(tools) = %d, want 43", len(res.Tools))
 	}
 }
 
@@ -215,124 +157,62 @@ func TestServer_CallTool_UnknownToolReturnsError(t *testing.T) {
 	}
 }
 
-func TestServer_Run_ReadsStdin(t *testing.T) {
-	input := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n"
-	reader := strings.NewReader(input)
-	var buf bytes.Buffer
-
-	server := &Server{out: &buf, tools: defaultTools()}
-	server.run(reader)
-
-	var resp JSONRPCResponse
-	json.Unmarshal(buf.Bytes(), &resp)
-
-	if resp.Error != nil {
-		t.Errorf("unexpected error: %v", resp.Error)
-	}
-}
-
 // Phase 3: MCP Tool Schemas - RED tests
 
 func TestServer_ListTools_HasInputSchemaProperties(t *testing.T) {
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      1,
-		Method:  "tools/list",
-	}
-
 	var buf bytes.Buffer
 	server := NewServer(&buf, "test")
+	session := connectTestClient(t, server)
 
-	err := server.handleRequest(req)
+	res, err := session.ListTools(context.Background(), nil)
 	if err != nil {
-		t.Fatalf("handleRequest error: %v", err)
+		t.Fatalf("ListTools error: %v", err)
 	}
-
-	var resp JSONRPCResponse
-	json.Unmarshal(buf.Bytes(), &resp)
-
-	var result map[string]interface{}
-	json.Unmarshal(resp.Result, &result)
-
-	tools := result["tools"].([]interface{})
-	for _, tool := range tools {
-		toolMap := tool.(map[string]interface{})
-		inputSchema := toolMap["inputSchema"].(map[string]interface{})
-		properties, ok := inputSchema["properties"]
+	for _, tool := range res.Tools {
+		inputSchema, ok := tool.InputSchema.(map[string]any)
 		if !ok {
-			t.Errorf("tool %s missing inputSchema.properties", toolMap["name"])
+			t.Fatalf("tool %s InputSchema is %T, want map[string]any", tool.Name, tool.InputSchema)
 		}
-		propsMap, ok := properties.(map[string]interface{})
-		if !ok {
-			t.Errorf("tool %s inputSchema.properties is not a map", toolMap["name"])
-		}
-		if len(propsMap) == 0 {
-			t.Errorf("tool %s has empty inputSchema.properties", toolMap["name"])
+		propsMap, ok := inputSchema["properties"].(map[string]any)
+		if !ok || len(propsMap) == 0 {
+			t.Errorf("tool %s has missing or empty inputSchema.properties", tool.Name)
 		}
 	}
 }
 
 func TestServer_ListTools_ScanToolSchema(t *testing.T) {
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      1,
-		Method:  "tools/list",
-	}
-
 	var buf bytes.Buffer
 	server := NewServer(&buf, "test")
+	session := connectTestClient(t, server)
 
-	err := server.handleRequest(req)
+	res, err := session.ListTools(context.Background(), nil)
 	if err != nil {
-		t.Fatalf("handleRequest error: %v", err)
+		t.Fatalf("ListTools error: %v", err)
 	}
 
-	var resp JSONRPCResponse
-	json.Unmarshal(buf.Bytes(), &resp)
-
-	var result map[string]interface{}
-	json.Unmarshal(resp.Result, &result)
-
-	tools := result["tools"].([]interface{})
-	var scanTool map[string]interface{}
-	for _, tool := range tools {
-		toolMap := tool.(map[string]interface{})
-		if toolMap["name"] == "scan" {
-			scanTool = toolMap
+	var scanTool *sdkmcp.Tool
+	for _, tool := range res.Tools {
+		if tool.Name == "scan" {
+			scanTool = tool
 			break
 		}
 	}
-
 	if scanTool == nil {
 		t.Fatal("scan tool not found in tools list")
 	}
 
-	inputSchema := scanTool["inputSchema"].(map[string]interface{})
-	properties := inputSchema["properties"].(map[string]interface{})
-
+	inputSchema := scanTool.InputSchema.(map[string]any)
+	properties := inputSchema["properties"].(map[string]any)
 	projectPath, ok := properties["project_path"]
 	if !ok {
 		t.Fatal("scan tool missing project_path property")
 	}
-
-	propMap := projectPath.(map[string]interface{})
+	propMap := projectPath.(map[string]any)
 	if propMap["type"] != "string" {
 		t.Errorf("project_path type = %v, want string", propMap["type"])
 	}
-
-	required, ok := inputSchema["required"].([]interface{})
-	if !ok {
-		t.Fatal("scan tool missing required array")
-	}
-
-	found := false
-	for _, r := range required {
-		if r == "project_path" {
-			found = true
-			break
-		}
-	}
-	if !found {
+	required, ok := inputSchema["required"].([]any)
+	if !ok || !slices.Contains(required, any("project_path")) {
 		t.Error("scan tool required array does not include project_path")
 	}
 }
@@ -483,15 +363,9 @@ var runtimeBackupNames = []string{
 // added in PR6 — + 4 reverse-asymmetric backup tools). This locks the
 // runtime count that docs/mcp-tools.md §1 advertises.
 func TestServer_PostWireUpCountIs43(t *testing.T) {
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      1,
-		Method:  "tools/list",
-	}
 	var buf bytes.Buffer
 	server := NewServer(&buf, "test")
 
-	// Dump handler: returns valid empty JSON so the registered tool is dispatchable.
 	dummy := func(args json.RawMessage) (json.RawMessage, error) {
 		return json.Marshal(map[string]interface{}{})
 	}
@@ -499,24 +373,13 @@ func TestServer_PostWireUpCountIs43(t *testing.T) {
 		server.RegisterTool(name, dummy)
 	}
 
-	if err := server.handleRequest(req); err != nil {
-		t.Fatalf("handleRequest error: %v", err)
+	session := connectTestClient(t, server)
+	res, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools error: %v", err)
 	}
-
-	var resp JSONRPCResponse
-	if err := json.Unmarshal(buf.Bytes(), &resp); err != nil {
-		t.Fatalf("invalid response JSON: %v", err)
-	}
-	var result map[string]interface{}
-	if err := json.Unmarshal(resp.Result, &result); err != nil {
-		t.Fatalf("invalid result: %v", err)
-	}
-	tools, ok := result["tools"].([]interface{})
-	if !ok {
-		t.Fatal("missing tools array in result")
-	}
-	if len(tools) != 47 {
-		t.Errorf("post-wire-up tool count = %d, want 47 (43 default + 4 backup)", len(tools))
+	if len(res.Tools) != 47 {
+		t.Errorf("post-wire-up tool count = %d, want 47 (43 default + 4 backup)", len(res.Tools))
 	}
 }
 
@@ -587,59 +450,28 @@ func TestHandleToolCall_EnvelopeWrap_Success(t *testing.T) {
 	server.RegisterTool("test_tool", func(args json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"foo":"bar"}`), nil
 	})
+	session := connectTestClient(t, server)
 
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      1,
-		Method:  "tools/call",
-		Params:  json.RawMessage(`{"name":"test_tool","arguments":{}}`),
+	res, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
+		Name:      "test_tool",
+		Arguments: map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("CallTool error: %v", err)
 	}
-	if err := server.handleRequest(req); err != nil {
-		t.Fatalf("handleRequest error: %v", err)
-	}
-
-	var resp JSONRPCResponse
-	if err := json.Unmarshal(buf.Bytes(), &resp); err != nil {
-		t.Fatalf("invalid response JSON: %v", err)
-	}
-	if resp.Error != nil {
-		t.Fatalf("unexpected JSON-RPC error: %v", resp.Error)
-	}
-
-	var envelope Envelope
-	if err := json.Unmarshal(resp.Result, &envelope); err != nil {
-		t.Fatalf("invalid envelope: %v", err)
-	}
+	envelope := decodeEnvelopeResult(t, res)
 	if envelope.Status != "pass" {
 		t.Errorf("status = %q, want %q", envelope.Status, "pass")
 	}
 	if envelope.Summary == "" {
 		t.Error("summary is empty")
 	}
-	// Verify payload is preserved.
 	var payload map[string]interface{}
 	if err := json.Unmarshal(envelope.Payload, &payload); err != nil {
 		t.Fatalf("invalid payload: %v", err)
 	}
 	if payload["foo"] != "bar" {
 		t.Errorf("payload.foo = %v, want %q", payload["foo"], "bar")
-	}
-
-	var standardResult struct {
-		Content []ContentBlock `json:"content"`
-	}
-	if err := json.Unmarshal(resp.Result, &standardResult); err != nil {
-		t.Fatalf("invalid standard MCP result: %v", err)
-	}
-	if len(standardResult.Content) != 1 || standardResult.Content[0].Type != "text" {
-		t.Fatalf("content = %#v, want one text block", standardResult.Content)
-	}
-	var contentEnvelope Envelope
-	if err := json.Unmarshal([]byte(standardResult.Content[0].Text), &contentEnvelope); err != nil {
-		t.Fatalf("invalid envelope in content: %v", err)
-	}
-	if contentEnvelope.Status != "pass" {
-		t.Errorf("content status = %q, want %q", contentEnvelope.Status, "pass")
 	}
 }
 
@@ -649,30 +481,16 @@ func TestHandleToolCall_EnvelopeWrap_Error(t *testing.T) {
 	server.RegisterTool("test_tool", func(args json.RawMessage) (json.RawMessage, error) {
 		return nil, fmt.Errorf("test error message")
 	})
+	session := connectTestClient(t, server)
 
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      1,
-		Method:  "tools/call",
-		Params:  json.RawMessage(`{"name":"test_tool","arguments":{}}`),
+	res, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
+		Name:      "test_tool",
+		Arguments: map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("tool error should not be a protocol error, got: %v", err)
 	}
-	if err := server.handleRequest(req); err != nil {
-		t.Fatalf("handleRequest error: %v", err)
-	}
-
-	var resp JSONRPCResponse
-	if err := json.Unmarshal(buf.Bytes(), &resp); err != nil {
-		t.Fatalf("invalid response JSON: %v", err)
-	}
-	// Tool errors should NOT be JSON-RPC errors.
-	if resp.Error != nil {
-		t.Fatalf("tool error should not be a JSON-RPC error, got: %v", resp.Error)
-	}
-
-	var envelope Envelope
-	if err := json.Unmarshal(resp.Result, &envelope); err != nil {
-		t.Fatalf("invalid envelope: %v", err)
-	}
+	envelope := decodeEnvelopeResult(t, res)
 	if envelope.Status != "fail" {
 		t.Errorf("status = %q, want %q", envelope.Status, "fail")
 	}
@@ -688,24 +506,16 @@ func TestHandleToolCall_PayloadIntact(t *testing.T) {
 	server.RegisterTool("scan", func(args json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(complexPayload), nil
 	})
+	session := connectTestClient(t, server)
 
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      1,
-		Method:  "tools/call",
-		Params:  json.RawMessage(`{"name":"scan","arguments":{}}`),
+	res, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
+		Name:      "scan",
+		Arguments: map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("CallTool error: %v", err)
 	}
-	if err := server.handleRequest(req); err != nil {
-		t.Fatalf("handleRequest error: %v", err)
-	}
-
-	var resp JSONRPCResponse
-	json.Unmarshal(buf.Bytes(), &resp)
-
-	var envelope Envelope
-	json.Unmarshal(resp.Result, &envelope)
-
-	// Verify payload is byte-for-byte identical.
+	envelope := decodeEnvelopeResult(t, res)
 	if string(envelope.Payload) != complexPayload {
 		t.Errorf("payload mismatch:\ngot:  %s\nwant: %s", string(envelope.Payload), complexPayload)
 	}
@@ -739,45 +549,13 @@ func TestDeriveSummary_Fallback(t *testing.T) {
 func TestHandleToolCall_ProtocolErrors_StillJSONRPC(t *testing.T) {
 	var buf bytes.Buffer
 	server := NewServer(&buf, "test")
+	session := connectTestClient(t, server)
 
-	// Unknown tool → JSON-RPC error -32601.
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      1,
-		Method:  "tools/call",
-		Params:  json.RawMessage(`{"name":"nonexistent_tool","arguments":{}}`),
-	}
-	buf.Reset()
-	if err := server.handleRequest(req); err != nil {
-		t.Fatalf("handleRequest error: %v", err)
-	}
-	var resp JSONRPCResponse
-	json.Unmarshal(buf.Bytes(), &resp)
-	if resp.Error == nil {
-		t.Fatal("expected JSON-RPC error for unknown tool, got nil")
-	}
-	if resp.Error.Code != -32601 {
-		t.Errorf("error code = %d, want -32601", resp.Error.Code)
-	}
-
-	// Malformed params → JSON-RPC error -32602.
-	buf.Reset()
-	req2 := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      2,
-		Method:  "tools/call",
-		Params:  json.RawMessage(`{invalid json`),
-	}
-	if err := server.handleRequest(req2); err != nil {
-		t.Fatalf("handleRequest error: %v", err)
-	}
-	var resp2 JSONRPCResponse
-	json.Unmarshal(buf.Bytes(), &resp2)
-	if resp2.Error == nil {
-		t.Fatal("expected JSON-RPC error for malformed params, got nil")
-	}
-	if resp2.Error.Code != -32602 {
-		t.Errorf("error code = %d, want -32602", resp2.Error.Code)
+	if _, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
+		Name:      "nonexistent_tool",
+		Arguments: map[string]any{},
+	}); err == nil {
+		t.Fatal("expected protocol error for unknown tool, got nil")
 	}
 }
 
@@ -956,26 +734,17 @@ func TestHandleToolCall_RetriesOnlyReadOnlyTools(t *testing.T) {
 			server := NewServer(&buf, "test")
 			calls := 0
 			server.RegisterTool(tt.tool, tt.handler(&calls))
+			session := connectTestClient(t, server)
 			beforeRetries := metrics.Default().Snapshot().Retries
 
-			req := JSONRPCRequest{
-				JSONRPC: "2.0",
-				ID:      1,
-				Method:  "tools/call",
-				Params:  json.RawMessage(fmt.Sprintf(`{"name":%q,"arguments":{}}`, tt.tool)),
+			res, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
+				Name:      tt.tool,
+				Arguments: map[string]any{},
+			})
+			if err != nil {
+				t.Fatalf("CallTool error: %v", err)
 			}
-			if err := server.handleRequest(req); err != nil {
-				t.Fatalf("handleRequest error: %v", err)
-			}
-
-			var response JSONRPCResponse
-			if err := json.Unmarshal(buf.Bytes(), &response); err != nil {
-				t.Fatalf("invalid response JSON: %v", err)
-			}
-			var envelope Envelope
-			if err := json.Unmarshal(response.Result, &envelope); err != nil {
-				t.Fatalf("invalid tool envelope: %v", err)
-			}
+			envelope := decodeEnvelopeResult(t, res)
 			if envelope.Status != tt.wantStatus {
 				t.Errorf("status = %q, want %q", envelope.Status, tt.wantStatus)
 			}
@@ -989,216 +758,34 @@ func TestHandleToolCall_RetriesOnlyReadOnlyTools(t *testing.T) {
 	}
 }
 
-// --- PR2: transport hardening (D1 scanner buffer, M3 sorted tools/list,
-// M6 JSON-RPC notification handling) ---
-
-// decodeResponses splits newline-delimited JSON-RPC response lines and
-// decodes each one, skipping blank lines.
-func decodeResponses(t *testing.T, data []byte) []JSONRPCResponse {
-	t.Helper()
-	trimmed := strings.TrimSpace(string(data))
-	if trimmed == "" {
-		return nil
-	}
-	var out []JSONRPCResponse
-	for _, line := range strings.Split(trimmed, "\n") {
-		if line == "" {
-			continue
-		}
-		var resp JSONRPCResponse
-		if err := json.Unmarshal([]byte(line), &resp); err != nil {
-			t.Fatalf("invalid response line %q: %v", line, err)
-		}
-		out = append(out, resp)
-	}
-	return out
-}
-
-// toolNamesFromResult extracts the ordered tool name list from a tools/list
-// result payload, preserving JSON array order.
-func toolNamesFromResult(t *testing.T, result json.RawMessage) []string {
-	t.Helper()
-	var parsed struct {
-		Tools []struct {
-			Name string `json:"name"`
-		} `json:"tools"`
-	}
-	if err := json.Unmarshal(result, &parsed); err != nil {
-		t.Fatalf("invalid tools/list result: %v", err)
-	}
-	names := make([]string, len(parsed.Tools))
-	for i, tool := range parsed.Tools {
-		names[i] = tool.Name
-	}
-	return names
-}
-
-// TestServer_ListTools_RepeatedCallsMatchAndSorted guards M3: tools/list must
-// list tools in a deterministic, name-sorted order across repeated calls,
-// not the randomized order Go map iteration would otherwise produce.
 func TestServer_ListTools_RepeatedCallsMatchAndSorted(t *testing.T) {
 	var buf bytes.Buffer
 	server := NewServer(&buf, "test")
-	req := JSONRPCRequest{JSONRPC: "2.0", ID: 1, Method: "tools/list"}
+	session := connectTestClient(t, server)
 
-	if err := server.handleRequest(req); err != nil {
-		t.Fatalf("handleRequest error (call 1): %v", err)
+	res1, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools error (call 1): %v", err)
 	}
-	if err := server.handleRequest(req); err != nil {
-		t.Fatalf("handleRequest error (call 2): %v", err)
-	}
-
-	responses := decodeResponses(t, buf.Bytes())
-	if len(responses) != 2 {
-		t.Fatalf("got %d responses, want 2", len(responses))
+	res2, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools error (call 2): %v", err)
 	}
 
-	names1 := toolNamesFromResult(t, responses[0].Result)
-	names2 := toolNamesFromResult(t, responses[1].Result)
+	names := func(res *sdkmcp.ListToolsResult) []string {
+		out := make([]string, len(res.Tools))
+		for i, tool := range res.Tools {
+			out[i] = tool.Name
+		}
+		return out
+	}
+	names1, names2 := names(res1), names(res2)
 	if !reflect.DeepEqual(names1, names2) {
-		t.Fatalf("tool order changed between two tools/list calls in the same session:\n1: %v\n2: %v", names1, names2)
+		t.Fatalf("tool order changed between two tools/list calls:\n1: %v\n2: %v", names1, names2)
 	}
-
 	sorted := append([]string(nil), names1...)
-	sort.Strings(sorted)
+	slices.Sort(sorted)
 	if !reflect.DeepEqual(names1, sorted) {
 		t.Errorf("tools/list order = %v, want sorted by name = %v", names1, sorted)
-	}
-}
-
-// TestServer_HandleRequest_NotificationProducesNoResponse guards M6: a
-// JSON-RPC request with no "id" field is a notification. The server must not
-// write any response for it, not even an error one.
-func TestServer_HandleRequest_NotificationProducesNoResponse(t *testing.T) {
-	req := JSONRPCRequest{JSONRPC: "2.0", Method: "notifications/initialized"}
-
-	var buf bytes.Buffer
-	server := NewServer(&buf, "test")
-
-	if err := server.handleRequest(req); err != nil {
-		t.Fatalf("handleRequest error: %v", err)
-	}
-	if buf.Len() != 0 {
-		t.Errorf("expected no response written for a notification, got: %q", buf.String())
-	}
-}
-
-// TestServer_HandleRequest_NotificationForUnknownMethodStillNoResponse
-// ensures the notification short-circuit applies before method dispatch, so
-// even an unrecognized notification method never triggers the -32601 error
-// response that would otherwise fire for a request with an id.
-func TestServer_HandleRequest_NotificationForUnknownMethodStillNoResponse(t *testing.T) {
-	req := JSONRPCRequest{JSONRPC: "2.0", Method: "notifications/some_unknown_event"}
-
-	var buf bytes.Buffer
-	server := NewServer(&buf, "test")
-
-	if err := server.handleRequest(req); err != nil {
-		t.Fatalf("handleRequest error: %v", err)
-	}
-	if buf.Len() != 0 {
-		t.Errorf("expected no response written for an unknown notification, got: %q", buf.String())
-	}
-}
-
-// TestServer_HandleRequest_OrdinaryRequestStillGetsResponse guards the other
-// half of M6: a request that DOES carry a non-null id must still receive
-// exactly one response.
-func TestServer_HandleRequest_OrdinaryRequestStillGetsResponse(t *testing.T) {
-	req := JSONRPCRequest{JSONRPC: "2.0", ID: float64(7), Method: "tools/list"}
-
-	var buf bytes.Buffer
-	server := NewServer(&buf, "test")
-
-	if err := server.handleRequest(req); err != nil {
-		t.Fatalf("handleRequest error: %v", err)
-	}
-	responses := decodeResponses(t, buf.Bytes())
-	if len(responses) != 1 {
-		t.Fatalf("got %d responses, want exactly 1 for a request with a non-null id", len(responses))
-	}
-	if responses[0].Error != nil {
-		t.Errorf("unexpected error: %v", responses[0].Error)
-	}
-	if fmt.Sprint(responses[0].ID) != "7" {
-		t.Errorf("response id = %v, want 7", responses[0].ID)
-	}
-}
-
-// TestServer_Run_NotificationInStreamGetsNoResponseButNextRequestDoes drives
-// the notification behavior through the stdin read loop (server.run), not
-// just handleRequest directly, mirroring how a real client interleaves
-// notifications/initialized with ordinary requests over stdio.
-func TestServer_Run_NotificationInStreamGetsNoResponseButNextRequestDoes(t *testing.T) {
-	input := `{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
-		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n"
-
-	var buf bytes.Buffer
-	server := &Server{out: &buf, tools: defaultTools()}
-	if err := server.run(strings.NewReader(input)); err != nil {
-		t.Fatalf("run returned error: %v", err)
-	}
-
-	responses := decodeResponses(t, buf.Bytes())
-	if len(responses) != 1 {
-		t.Fatalf("got %d responses, want exactly 1 (the notification must not produce one)", len(responses))
-	}
-	if fmt.Sprint(responses[0].ID) != "1" {
-		t.Errorf("response id = %v, want 1", responses[0].ID)
-	}
-}
-
-// TestServer_Run_LineOver64KBWithinBoundParsesNormally guards D1's "within
-// bound" scenario: a request larger than the default 64KB bufio.Scanner
-// buffer, but within the server's configured maximum, must still parse.
-func TestServer_Run_LineOver64KBWithinBoundParsesNormally(t *testing.T) {
-	bigValue := strings.Repeat("x", 100*1024) // 100KB — over the 64KB default.
-	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scan","arguments":{"project_path":"` + bigValue + `"}}}` + "\n"
-
-	var buf bytes.Buffer
-	server := &Server{out: &buf, tools: defaultTools()}
-	if err := server.run(strings.NewReader(req)); err != nil {
-		t.Fatalf("run returned error: %v", err)
-	}
-
-	responses := decodeResponses(t, buf.Bytes())
-	if len(responses) != 1 {
-		t.Fatalf("got %d responses, want 1", len(responses))
-	}
-	if responses[0].Error != nil {
-		t.Errorf("unexpected error for a large-but-within-bound line: %v", responses[0].Error)
-	}
-}
-
-// TestServer_Run_OversizedLineDoesNotKillServer guards D1's core fix: today
-// an oversized line makes bufio.Scanner return bufio.ErrTooLong, server.run
-// propagates that as an error, and the whole stdio loop dies — every
-// subsequent request in the same process is lost. After the fix, an
-// oversized line must produce a parse error for that one request and the
-// server must keep serving the next request in the stream.
-func TestServer_Run_OversizedLineDoesNotKillServer(t *testing.T) {
-	giant := strings.Repeat("a", 11*1024*1024) // over the 10MB configured max.
-	oversized := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scan","arguments":{"project_path":"` + giant + `"}}}`
-	next := `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
-	input := oversized + "\n" + next + "\n"
-
-	var buf bytes.Buffer
-	server := &Server{out: &buf, tools: defaultTools()}
-	if err := server.run(strings.NewReader(input)); err != nil {
-		t.Fatalf("run returned error — the server must survive an oversized line: %v", err)
-	}
-
-	responses := decodeResponses(t, buf.Bytes())
-	if len(responses) == 0 {
-		t.Fatal("expected at least one response, got none")
-	}
-
-	last := responses[len(responses)-1]
-	if last.Error != nil {
-		t.Fatalf("expected the trailing tools/list request to succeed after the oversized line, got error: %v", last.Error)
-	}
-	names := toolNamesFromResult(t, last.Result)
-	if len(names) == 0 {
-		t.Fatal("expected tools/list to return a non-empty tool list after recovering from the oversized line")
 	}
 }

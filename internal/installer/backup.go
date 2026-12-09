@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -142,7 +142,7 @@ func listBackups(bDir, prefix, suffix string) []string {
 		}
 	}
 
-	sort.Strings(backups)
+	slices.Sort(backups)
 	return backups
 }
 

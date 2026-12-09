@@ -45,35 +45,6 @@ func normalizePatchPaths(diff, pristineDir, moduleDir string) string {
 	return diff
 }
 
-// copyTree copies a directory recursively, following the same rules as the
-// backup helper: regular files and directories only.
-func copyTree(src, dst string) error {
-	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, relErr := filepath.Rel(src, path)
-		if relErr != nil {
-			return relErr
-		}
-		target := filepath.Join(dst, rel)
-		if info.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, info.Mode().Perm())
-	})
-}
-
 func realHandleCreatePatch(args json.RawMessage) (json.RawMessage, error) {
 	var params struct {
 		ModuleName         string `json:"module_name"`
@@ -111,7 +82,7 @@ func realHandleCreatePatch(args json.RawMessage) (json.RawMessage, error) {
 	}
 	defer os.RemoveAll(pristine)
 	pristineModule := filepath.Join(pristine, params.ModuleName)
-	if err := copyTree(modulePath, pristineModule); err != nil {
+	if err := os.CopyFS(pristineModule, os.DirFS(modulePath)); err != nil {
 		return nil, fmt.Errorf("copy module for diff: %w", err)
 	}
 

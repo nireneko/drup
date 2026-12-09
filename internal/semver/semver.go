@@ -4,6 +4,7 @@
 package semver
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -58,22 +59,12 @@ func Parse(s string) (Version, error) {
 // Compare returns -1, 0, or 1 comparing v to other.
 func (v Version) Compare(other Version) int {
 	if v.Major != other.Major {
-		return cmpInt(v.Major, other.Major)
+		return cmp.Compare(v.Major, other.Major)
 	}
 	if v.Minor != other.Minor {
-		return cmpInt(v.Minor, other.Minor)
+		return cmp.Compare(v.Minor, other.Minor)
 	}
-	return cmpInt(v.Patch, other.Patch)
-}
-
-func cmpInt(a, b int) int {
-	if a < b {
-		return -1
-	}
-	if a > b {
-		return 1
-	}
-	return 0
+	return cmp.Compare(v.Patch, other.Patch)
 }
 
 // Satisfies checks if version v satisfies the given constraint string.

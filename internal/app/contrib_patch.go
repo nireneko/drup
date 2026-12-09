@@ -107,7 +107,7 @@ func PatchContribForCore(projectPath, module, targetVersion string, dryRun, decl
 	}
 	defer os.RemoveAll(pristine)
 	pristineModule := filepath.Join(pristine, module)
-	if err := copyTree(moduleDir, pristineModule); err != nil {
+	if err := os.CopyFS(pristineModule, os.DirFS(moduleDir)); err != nil {
 		return nil, fmt.Errorf("copy module for diff: %w", err)
 	}
 

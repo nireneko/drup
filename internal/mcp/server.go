@@ -1,65 +1,25 @@
 package mcp
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"os"
-	"sort"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nireneko/drup/internal/metrics"
 )
 
-// scannerStartBuf is the initial per-line buffer bufio.Scanner grows from.
-// scannerMaxLine is the hard ceiling a single JSON-RPC request line may
-// reach before it is rejected. Both are well above the 64KB bufio.Scanner
-// default: agents can legitimately send large tool arguments (e.g. long
-// diffs or file contents), and the previous default silently killed the
-// whole stdio loop once a line exceeded it.
-const (
-	scannerStartBuf = 64 * 1024
-	scannerMaxLine  = 10 * 1024 * 1024
-)
-
-// JSONRPCRequest is a JSON-RPC 2.0 request.
-type JSONRPCRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      interface{}     `json:"id"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-}
-
-// JSONRPCResponse is a JSON-RPC 2.0 response.
-type JSONRPCResponse struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      interface{}     `json:"id"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *JSONRPCError   `json:"error,omitempty"`
-}
-
-// JSONRPCError is a JSON-RPC 2.0 error.
-type JSONRPCError struct {
-	Code    int         `json:"code"`
-	Message string      `json:"message"`
-	Data    interface{} `json:"data,omitempty"`
-}
-
-// ToolCallParams is the params for a tools/call request.
-type ToolCallParams struct {
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
-}
-
-// Server is the MCP stdio server.
+// Server is the MCP stdio server backed by the official MCP Go SDK.
 type Server struct {
 	out       io.Writer
+	sdk       *sdkmcp.Server
 	tools     map[string]ToolHandler
 	version   string
 	collector *metrics.Collector
@@ -548,7 +508,7 @@ func ToolSpecs() []ToolSpec {
 	for name := range toolRegistry {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 
 	specs := make([]ToolSpec, 0, len(names))
 	for _, name := range names {
@@ -664,12 +624,17 @@ func appendRequired(required []string, field string) []string {
 
 // NewServer creates a new MCP server writing to out.
 func NewServer(out io.Writer, version string) *Server {
-	return &Server{
+	s := &Server{
 		out:       out,
+		sdk:       sdkmcp.NewServer(&sdkmcp.Implementation{Name: "drup", Version: version}, nil),
 		tools:     defaultTools(),
 		version:   version,
 		collector: metrics.Default(),
 	}
+	for _, name := range s.ToolNames() {
+		s.sdk.AddTool(toolSpecToSDKTool(name), s.sdkToolHandler(name, s.tools[name]))
+	}
+	return s
 }
 
 // SetMetrics injects a dedicated metrics collector for this server instance.
@@ -695,17 +660,20 @@ func (s *Server) ToolNames() []string {
 	for name := range s.tools {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
 }
 
 // RegisterTool overrides or adds a tool handler by name.
 func (s *Server) RegisterTool(name string, handler ToolHandler) {
 	s.tools[name] = handler
+	if s.sdk != nil {
+		s.sdk.AddTool(toolSpecToSDKTool(name), s.sdkToolHandler(name, handler))
+	}
 }
 
 // CallTool invokes the registered handler for name directly, bypassing the
-// JSON-RPC transport. It is the same lookup handleToolCall uses, exposed so
+// JSON-RPC transport. It is the same lookup tools/call uses, exposed so
 // callers (chiefly tests exercising registration-time middleware such as
 // internal/app's guard wrapping) can dispatch a tool call without spinning
 // up a stdio round trip.
@@ -717,131 +685,60 @@ func (s *Server) CallTool(name string, args json.RawMessage) (json.RawMessage, e
 	return handler(args)
 }
 
-// Run starts the server, reading from stdin and writing to stdout.
+// Run starts the server over stdio using the MCP Go SDK.
 func (s *Server) Run() error {
-	return s.run(os.Stdin)
+	return s.sdk.Run(context.Background(), &sdkmcp.StdioTransport{})
 }
 
-func (s *Server) run(in io.Reader) error {
-	// bufio.Scanner is terminal once it reports an error: a further Scan()
-	// call keeps returning false. An oversized line must not end the whole
-	// stdio session, so on bufio.ErrTooLong we report a parse error for that
-	// one request and rebuild a fresh scanner over the same underlying
-	// reader to keep serving whatever comes after it.
-	for {
-		scanner := bufio.NewScanner(in)
-		scanner.Buffer(make([]byte, 0, scannerStartBuf), scannerMaxLine)
-
-		for scanner.Scan() {
-			line := scanner.Bytes()
-			if err := s.handleRaw(line); err != nil {
-				return err
-			}
+func toolSpecToSDKTool(name string) *sdkmcp.Tool {
+	schema, hasSchema := toolRegistry[name]
+	if !hasSchema {
+		return &sdkmcp.Tool{
+			Name:        name,
+			Description: fmt.Sprintf("Tool: %s", name),
+			InputSchema: map[string]any{"type": "object"},
 		}
-
-		err := scanner.Err()
-		if err == nil {
-			return nil
+	}
+	properties := make(map[string]any, len(schema.Properties))
+	for propName, propDef := range schema.Properties {
+		properties[propName] = map[string]any{
+			"type":        propDef.Type,
+			"description": propDef.Description,
 		}
-		if errors.Is(err, bufio.ErrTooLong) {
-			if sendErr := s.sendError(nil, -32700, "Parse error: request exceeds maximum line size"); sendErr != nil {
-				return sendErr
-			}
-			continue
+	}
+	return &sdkmcp.Tool{
+		Name:        name,
+		Description: schema.Description,
+		InputSchema: map[string]any{
+			"type":       "object",
+			"properties": properties,
+			"required":   schema.Required,
+		},
+	}
+}
+
+func (s *Server) sdkToolHandler(name string, handler ToolHandler) sdkmcp.ToolHandler {
+	return func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		var args json.RawMessage
+		if req.Params != nil {
+			args = req.Params.Arguments
 		}
-		return err
-	}
-}
-
-func (s *Server) handleRaw(data []byte) error {
-	var req JSONRPCRequest
-	if err := json.Unmarshal(data, &req); err != nil {
-		return s.sendError(nil, -32700, "Parse error")
-	}
-	return s.handleRequest(req)
-}
-
-func (s *Server) handleRequest(req JSONRPCRequest) error {
-	// A JSON-RPC request with no "id" field is a notification. Per the
-	// JSON-RPC 2.0 spec the server MUST NOT write any response for it — not
-	// a result, and not an error — because the client has signaled it is
-	// not listening for a reply.
-	if req.ID == nil {
-		return s.handleNotification(req)
-	}
-
-	switch req.Method {
-	case "initialize":
-		result := fmt.Sprintf(`{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"drup","version":"%s"}}`, s.version)
-		return s.sendResult(req.ID, json.RawMessage(result))
-	case "tools/list":
-		return s.handleListTools(req.ID)
-	case "tools/call":
-		return s.handleToolCall(req.ID, req.Params)
-	default:
-		return s.sendError(req.ID, -32601, "Method not found")
-	}
-}
-
-// handleNotification processes a JSON-RPC notification (a request whose
-// "id" field is absent or null). None of the methods this server currently
-// recognizes (e.g. notifications/initialized) carry state that needs
-// updating on receipt, so there is nothing to execute beyond declining to
-// write a response.
-func (s *Server) handleNotification(req JSONRPCRequest) error {
-	return nil
-}
-
-func (s *Server) handleListTools(id interface{}) error {
-	// Go map iteration order is randomized. Sorting by name here keeps
-	// tools/list deterministic across repeated calls in the same server run
-	// — clients and tests that diff two responses would otherwise see
-	// spurious reordering.
-	names := make([]string, 0, len(s.tools))
-	for name := range s.tools {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	tools := []map[string]interface{}{}
-	for _, name := range names {
-		// Look up schema from registry
-		schema, hasSchema := toolRegistry[name]
-
-		tool := map[string]interface{}{
-			"name": name,
-		}
-
-		if hasSchema {
-			tool["description"] = schema.Description
-
-			// Build properties map
-			properties := make(map[string]interface{})
-			for propName, propDef := range schema.Properties {
-				properties[propName] = map[string]interface{}{
-					"type":        propDef.Type,
-					"description": propDef.Description,
-				}
-			}
-
-			tool["inputSchema"] = map[string]interface{}{
-				"type":       "object",
-				"properties": properties,
-				"required":   schema.Required,
-			}
+		var result json.RawMessage
+		var err error
+		if spec, known := ToolSpecByName(name); known && spec.RetryEligible {
+			result, err = s.retryLoop(name, handler, args)
 		} else {
-			// Fallback for tools not in registry
-			tool["description"] = fmt.Sprintf("Tool: %s", name)
-			tool["inputSchema"] = map[string]interface{}{
-				"type": "object",
-			}
+			result, err = handler(args)
 		}
-
-		tools = append(tools, tool)
+		envelope := wrapInEnvelope(name, result, err)
+		envelopeJSON, marshalErr := json.Marshal(envelope)
+		if marshalErr != nil {
+			return nil, fmt.Errorf("envelope marshal: %w", marshalErr)
+		}
+		return &sdkmcp.CallToolResult{
+			Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: string(envelopeJSON)}},
+		}, nil
 	}
-
-	result, _ := json.Marshal(map[string]interface{}{"tools": tools})
-	return s.sendResult(id, result)
 }
 
 // retryBaseDelay is the base delay for exponential backoff in retryLoop.
@@ -901,56 +798,6 @@ func (s *Server) retryLoop(toolName string, handler ToolHandler, args json.RawMe
 	}
 	// All attempts exhausted.
 	return nil, fmt.Errorf("%v (after %d attempts)", lastErr, maxAttempts)
-}
-
-func (s *Server) handleToolCall(id interface{}, params json.RawMessage) error {
-	var p ToolCallParams
-	if err := json.Unmarshal(params, &p); err != nil {
-		return s.sendError(id, -32602, "Invalid params")
-	}
-
-	handler, ok := s.tools[p.Name]
-	if !ok {
-		return s.sendError(id, -32601, fmt.Sprintf("Tool not found: %s", p.Name))
-	}
-
-	var result json.RawMessage
-	var err error
-	if spec, known := ToolSpecByName(p.Name); known && spec.RetryEligible {
-		result, err = s.retryLoop(p.Name, handler, p.Arguments)
-	} else {
-		result, err = handler(p.Arguments)
-	}
-
-	// Wrap ALL tool outcomes (success and error) in a uniform envelope.
-	// Tool errors become {status:"fail"} in the result channel, NOT JSON-RPC errors.
-	envelope := wrapInEnvelope(p.Name, result, err)
-	envelopeJSON, marshalErr := json.Marshal(envelope)
-	if marshalErr != nil {
-		// Envelope marshal failure is a server bug, not a tool failure.
-		return s.sendError(id, -32603, fmt.Sprintf("envelope marshal: %v", marshalErr))
-	}
-	// MCP clients consume tool output from content[]. Keep the project-specific
-	// envelope at the result level for existing agents, while also exposing it
-	// as standard MCP text content.
-	toolResult := struct {
-		Content []ContentBlock `json:"content"`
-		Envelope
-	}{
-		Content:  []ContentBlock{{Type: "text", Text: string(envelopeJSON)}},
-		Envelope: envelope,
-	}
-	toolResultJSON, marshalErr := json.Marshal(toolResult)
-	if marshalErr != nil {
-		return s.sendError(id, -32603, fmt.Sprintf("tool result marshal: %v", marshalErr))
-	}
-	return s.sendResult(id, toolResultJSON)
-}
-
-// ContentBlock is the standard MCP representation for tool output.
-type ContentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
 }
 
 // Envelope wraps every MCP tool response with a uniform status signal.
@@ -1014,34 +861,4 @@ func deriveSummary(toolName string, payload json.RawMessage) string {
 		}
 	}
 	return fmt.Sprintf("Tool %s completed", toolName)
-}
-
-func (s *Server) sendResult(id interface{}, result json.RawMessage) error {
-	resp := JSONRPCResponse{
-		JSONRPC: "2.0",
-		ID:      id,
-		Result:  result,
-	}
-	return s.writeResponse(resp)
-}
-
-func (s *Server) sendError(id interface{}, code int, message string) error {
-	resp := JSONRPCResponse{
-		JSONRPC: "2.0",
-		ID:      id,
-		Error: &JSONRPCError{
-			Code:    code,
-			Message: message,
-		},
-	}
-	return s.writeResponse(resp)
-}
-
-func (s *Server) writeResponse(resp JSONRPCResponse) error {
-	data, err := json.Marshal(resp)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(s.out, string(data))
-	return err
 }

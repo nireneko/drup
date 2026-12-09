@@ -1701,8 +1701,8 @@ func TestCopyTree_CopiesNestedFiles(t *testing.T) {
 	}
 
 	dst := filepath.Join(t.TempDir(), "copy")
-	if err := copyTree(src, dst); err != nil {
-		t.Fatalf("copyTree error: %v", err)
+	if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
+		t.Fatalf("os.CopyFS error: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dst, "src", "Plugin", "Block.php")); err != nil {
 		t.Errorf("nested file not copied: %v", err)
