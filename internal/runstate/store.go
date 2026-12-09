@@ -167,25 +167,6 @@ func (s *Store) Block(id, reason, target string) (Run, error) {
 	return run, nil
 }
 
-func (s *Store) ResolveBlock(id string) (Run, error) {
-	storeMu.Lock()
-	defer storeMu.Unlock()
-	run, err := s.getLocked(id)
-	if err != nil {
-		return Run{}, err
-	}
-	if run.Status != StatusBlocked {
-		return Run{}, fmt.Errorf("%w: run is not blocked", ErrInvalidTransition)
-	}
-	run.Status = StatusActive
-	run.UpdatedAt = time.Now().UTC()
-	run.AllowedActions = actionsFor(run)
-	if err := s.writeLocked(run); err != nil {
-		return Run{}, err
-	}
-	return run, nil
-}
-
 func (s *Store) Abandon(id, reason string) (Run, error) {
 	storeMu.Lock()
 	defer storeMu.Unlock()
