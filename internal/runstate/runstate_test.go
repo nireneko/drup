@@ -1,6 +1,7 @@
 package runstate
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -498,5 +499,36 @@ func TestValidateMutation_AllowsCheckpointCommitAndBackupDeleteInExpectedPhases(
 	}
 	if _, err := store.ValidateMutation(run.ID, root, "test_backup_delete"); !errors.Is(err, ErrMutationNotAllowed) {
 		t.Fatalf("test_backup_delete in custom_theme = %v, want ErrMutationNotAllowed", err)
+	}
+}
+
+func TestRecordContribPlanAndInventory_BlockedOnIncompleteRestore(t *testing.T) {
+	root := t.TempDir()
+	store := NewStore(root)
+	run, err := store.Create(CreateInput{ID: "run-restore-block", TargetMajor: 11})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []Action{ActionRecordGitSafety, ActionRecordEnvironment, ActionRecordTooling, ActionRecordInitialBackup} {
+		if run, err = store.Record(run.ID, RecordInput{Action: action, Kind: "check", Summary: "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".drup", "restores"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	journal := `{"version":1,"id":"restore-1","backup_id":"backup-1","state":"recovery_required","database_mode":"non_atomic","continuation":"reconcile","updated_at":"2026-01-01T00:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(root, ".drup", "restores", "restore-1.json"), []byte(journal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.RecordContribPlan(run.ID, json.RawMessage(`{"packages":[]}`)); !errors.Is(err, ErrMutationNotAllowed) {
+		t.Fatalf("RecordContribPlan() error = %v, want ErrMutationNotAllowed", err)
+	}
+	if _, err := store.RecordInventoryBaseline(run.ID, inventory.Inventory{
+		SchemaVersion: inventory.SchemaVersion,
+		Core:          inventory.Version{Version: "10.3.0", Source: "composer.lock"},
+	}); !errors.Is(err, ErrMutationNotAllowed) {
+		t.Fatalf("RecordInventoryBaseline() error = %v, want ErrMutationNotAllowed", err)
 	}
 }

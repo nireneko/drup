@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nireneko/drup/internal/backup"
 	"github.com/nireneko/drup/internal/inventory"
 )
 
@@ -39,6 +40,9 @@ func (s *Store) RecordContribPlan(id string, plan json.RawMessage) (Run, error) 
 	if run.Status != StatusActive {
 		return Run{}, fmt.Errorf("%w: contrib plan is not allowed in %s", ErrInvalidTransition, run.Phase)
 	}
+	if backup.HasIncompleteRestore(s.root) {
+		return Run{}, fmt.Errorf("%w: an incomplete restore journal requires explicit recovery", ErrMutationNotAllowed)
+	}
 	run.ContribPlan = append(json.RawMessage(nil), plan...)
 	run.UpdatedAt = time.Now().UTC()
 	if err := s.writeLocked(run); err != nil {
@@ -59,6 +63,9 @@ func (s *Store) recordInventory(id string, snapshot inventory.Inventory, baselin
 	}
 	if err := inventoryRecordingAllowed(run, baseline); err != nil {
 		return Run{}, err
+	}
+	if backup.HasIncompleteRestore(s.root) {
+		return Run{}, fmt.Errorf("%w: an incomplete restore journal requires explicit recovery", ErrMutationNotAllowed)
 	}
 	copy := snapshot
 	if baseline {
