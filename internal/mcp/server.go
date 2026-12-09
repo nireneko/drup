@@ -409,6 +409,30 @@ var toolRegistry = map[string]toolSchema{
 		},
 		Required: []string{"module_machine_name"},
 	},
+	"contrib_upgrade_history": {
+		Description: "Query community-reported upgrade outcomes for a contrib module from drup-api",
+		Properties: map[string]ToolProperty{
+			"module_machine_name": {Type: "string", Description: "Module machine name"},
+			"from_version":        {Type: "string", Description: "Current module version (normalized to major.minor)"},
+			"from_core":           {Type: "string", Description: "Optional source Drupal core version filter"},
+			"to_core":             {Type: "string", Description: "Optional target Drupal core version filter"},
+			"limit":               {Type: "integer", Description: "Maximum records to return (1..200)"},
+		},
+		Required: []string{"module_machine_name", "from_version"},
+	},
+	"contrib_report_upgrade": {
+		Description: "Report a contrib module upgrade outcome to drup-api",
+		Properties: map[string]ToolProperty{
+			"module_machine_name": {Type: "string", Description: "Module machine name"},
+			"from_version":        {Type: "string", Description: "Source module version before upgrade"},
+			"to_version":          {Type: "string", Description: "Target module version tested"},
+			"from_core":           {Type: "string", Description: "Source Drupal core version"},
+			"to_core":             {Type: "string", Description: "Target Drupal core version"},
+			"status":              {Type: "string", Description: "Outcome status: success or failed"},
+			"notes":               {Type: "string", Description: "Optional sanitized notes (max 2000 chars)"},
+		},
+		Required: []string{"module_machine_name", "from_version", "to_version", "from_core", "to_core", "status"},
+	},
 	"session_open": {
 		Description: "Bind an agent session to the canonical root of a Drupal project for the rest of the server process. Every mutating tool call needs a session bound to a matching root, or it is forced into dry-run (where supported) or refused",
 		Properties: map[string]ToolProperty{
@@ -588,7 +612,7 @@ func init() {
 	spec.Properties["run_id"] = ToolProperty{Type: "string", Description: "Persisted upgrade run ID authorizing this reconciliation"}
 	spec.Required = appendRequired(spec.Required, "run_id")
 	toolRegistry["operation_reconcile"] = spec
-	for _, name := range []string{"run_create", "run_status", "run_record", "run_confirm", "run_block", "run_abandon", "inventory_capture", "contrib_plan"} {
+	for _, name := range []string{"run_create", "run_status", "run_record", "run_confirm", "run_block", "run_abandon", "inventory_capture", "contrib_plan", "contrib_report_upgrade"} {
 		spec := toolRegistry[name]
 		spec.Effect = EffectWorkflow
 		spec.Role = "workflow_authority"

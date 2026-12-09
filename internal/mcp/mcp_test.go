@@ -185,8 +185,8 @@ func TestServer_ListTools(t *testing.T) {
 	if !ok {
 		t.Fatal("missing tools array in result")
 	}
-	if len(tools) != 41 {
-		t.Errorf("len(tools) = %d, want 41", len(tools))
+	if len(tools) != 43 {
+		t.Errorf("len(tools) = %d, want 43", len(tools))
 	}
 }
 
@@ -538,8 +538,8 @@ func TestServer_ListTools_ProjectPathAwareToolsAdvertiseIt(t *testing.T) {
 func TestServer_ToolCount(t *testing.T) {
 	var buf bytes.Buffer
 	server := NewServer(&buf, "test")
-	if got := server.ToolCount(); got != 41 {
-		t.Errorf("default ToolCount() = %d, want 41", got)
+	if got := server.ToolCount(); got != 43 {
+		t.Errorf("default ToolCount() = %d, want 43", got)
 	}
 
 	// Register 2 more tools.
@@ -548,8 +548,8 @@ func TestServer_ToolCount(t *testing.T) {
 	}
 	server.RegisterTool("extra_tool_1", dummy)
 	server.RegisterTool("extra_tool_2", dummy)
-	if got := server.ToolCount(); got != 43 {
-		t.Errorf("after adding 2 tools, ToolCount() = %d, want 43", got)
+	if got := server.ToolCount(); got != 45 {
+		t.Errorf("after adding 2 tools, ToolCount() = %d, want 45", got)
 	}
 }
 

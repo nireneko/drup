@@ -460,6 +460,98 @@
       "retry_eligible": false
     },
     {
+      "name": "contrib_report_upgrade",
+      "description": "Report a contrib module upgrade outcome to drup-api",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "from_core": {
+            "type": "string",
+            "description": "Source Drupal core version"
+          },
+          "from_version": {
+            "type": "string",
+            "description": "Source module version before upgrade"
+          },
+          "module_machine_name": {
+            "type": "string",
+            "description": "Module machine name"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Optional sanitized notes (max 2000 chars)"
+          },
+          "status": {
+            "type": "string",
+            "description": "Outcome status: success or failed"
+          },
+          "to_core": {
+            "type": "string",
+            "description": "Target Drupal core version"
+          },
+          "to_version": {
+            "type": "string",
+            "description": "Target module version tested"
+          }
+        },
+        "required": [
+          "module_machine_name",
+          "from_version",
+          "to_version",
+          "from_core",
+          "to_core",
+          "status"
+        ]
+      },
+      "effect": "workflow",
+      "role": "workflow_authority",
+      "preconditions": null,
+      "stub": true,
+      "session_policy": "none",
+      "requires_run": false,
+      "retry_eligible": false
+    },
+    {
+      "name": "contrib_upgrade_history",
+      "description": "Query community-reported upgrade outcomes for a contrib module from drup-api",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "from_core": {
+            "type": "string",
+            "description": "Optional source Drupal core version filter"
+          },
+          "from_version": {
+            "type": "string",
+            "description": "Current module version (normalized to major.minor)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum records to return (1..200)"
+          },
+          "module_machine_name": {
+            "type": "string",
+            "description": "Module machine name"
+          },
+          "to_core": {
+            "type": "string",
+            "description": "Optional target Drupal core version filter"
+          }
+        },
+        "required": [
+          "module_machine_name",
+          "from_version"
+        ]
+      },
+      "effect": "read_only",
+      "role": "validator",
+      "preconditions": null,
+      "stub": true,
+      "session_policy": "none",
+      "requires_run": false,
+      "retry_eligible": false
+    },
+    {
       "name": "contrib_upgrade_path",
       "description": "Get upgrade path for a contrib module",
       "input_schema": {

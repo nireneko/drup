@@ -8,7 +8,7 @@ Tool schemas, effects, guards, and stub visibility are defined once in `internal
 
 ## MCP catalog contract (generated)
 
-`ToolSpec` is the only source for these 45 implemented MCP contracts: schemas, effects, guards, and stub visibility. Regenerate with `go generate ./...`; CI rejects byte drift. 41 tools are available as transport stubs. Planned or obsolete tools are intentionally absent from this runtime catalog.
+`ToolSpec` is the only source for these 47 implemented MCP contracts: schemas, effects, guards, and stub visibility. Regenerate with `go generate ./...`; CI rejects byte drift. 43 tools are available as transport stubs. Planned or obsolete tools are intentionally absent from this runtime catalog.
 
 | Tool | Required input | Effect | Guard contract | Stub |
 |---|---|---|---|---|
@@ -22,6 +22,8 @@ Tool schemas, effects, guards, and stub visibility are defined once in `internal
 | `contrib_check` | `module_machine_name` | `read_only` | none | yes |
 | `contrib_compat_patch` | `project_path, module_machine_name, request_id, run_id` | `mutating` | session + backup + mutation_cap + run | yes |
 | `contrib_plan` | `project_path, run_id` | `workflow` | none | yes |
+| `contrib_report_upgrade` | `module_machine_name, from_version, to_version, from_core, to_core, status` | `workflow` | none | yes |
+| `contrib_upgrade_history` | `module_machine_name, from_version` | `read_only` | none | yes |
 | `contrib_upgrade_path` | `module_machine_name, current_drupal_version, target_drupal_version` | `read_only` | none | yes |
 | `core_upgrade_apply` | `project_path, request_id, run_id` | `mutating` | session + backup + mutation_cap + run | yes |
 | `core_upgrade_check` | `project_path` | `read_only` | none | yes |

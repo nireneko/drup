@@ -2,8 +2,10 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/nireneko/drup/internal/coreupgrade"
+	"github.com/nireneko/drup/internal/drupapi"
 	"github.com/nireneko/drup/internal/drupalorg"
 	"github.com/nireneko/drup/internal/envdetect"
 	"github.com/nireneko/drup/internal/semver"
@@ -95,6 +97,77 @@ func realHandleModuleReleaseInfo(args json.RawMessage) (json.RawMessage, error) 
 		return nil, err
 	}
 	return json.Marshal(result)
+}
+
+func realHandleContribUpgradeHistory(args json.RawMessage) (json.RawMessage, error) {
+	var params struct {
+		Module      string `json:"module_machine_name"`
+		FromVersion string `json:"from_version"`
+		FromCore    string `json:"from_core,omitempty"`
+		ToCore      string `json:"to_core,omitempty"`
+		Limit       int    `json:"limit,omitempty"`
+	}
+	if err := json.Unmarshal(args, &params); err != nil {
+		return nil, err
+	}
+	if !moduleNamePattern.MatchString(params.Module) {
+		return nil, fmt.Errorf("invalid module machine name: %s", params.Module)
+	}
+	if strings.TrimSpace(params.FromVersion) == "" {
+		return nil, fmt.Errorf("from_version is required")
+	}
+
+	resp, err := drupalorg.GetUpgradeHistory(params.Module, params.FromVersion, params.FromCore, params.ToCore, params.Limit)
+	if err != nil {
+		if errors.Is(err, drupapi.ErrNoAPIKey) {
+			return json.Marshal(map[string]any{
+				"status":  "unavailable",
+				"reason":  "drup_api key not configured; run 'drup auth set-key drup_api' to enable upgrade history",
+				"module":  params.Module,
+				"total":   0,
+				"upgrades": []any{},
+			})
+		}
+		return json.Marshal(map[string]any{
+			"status":   "unavailable",
+			"reason":   err.Error(),
+			"module":   params.Module,
+			"total":    0,
+			"upgrades": []any{},
+		})
+	}
+	return json.Marshal(resp)
+}
+
+func realHandleContribReportUpgrade(args json.RawMessage) (json.RawMessage, error) {
+	var params struct {
+		Module      string  `json:"module_machine_name"`
+		FromVersion string  `json:"from_version"`
+		ToVersion   string  `json:"to_version"`
+		FromCore    string  `json:"from_core"`
+		ToCore      string  `json:"to_core"`
+		Status      string  `json:"status"`
+		Notes       *string `json:"notes,omitempty"`
+	}
+	if err := json.Unmarshal(args, &params); err != nil {
+		return nil, err
+	}
+	if !moduleNamePattern.MatchString(params.Module) {
+		return nil, fmt.Errorf("invalid module machine name: %s", params.Module)
+	}
+	rec, err := drupalorg.ReportModuleUpgrade(drupapi.CreateUpgradeRequest{
+		MachineName: params.Module,
+		FromVersion: params.FromVersion,
+		ToVersion:   params.ToVersion,
+		FromCore:    params.FromCore,
+		ToCore:      params.ToCore,
+		Status:      params.Status,
+		Notes:       params.Notes,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(rec)
 }
 
 func realHandleCustomCompatFix(args json.RawMessage) (json.RawMessage, error) {

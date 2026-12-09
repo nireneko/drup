@@ -204,6 +204,9 @@ type apiD7NodeDetail struct {
 // CheckRelease fetches the release-history XML for a module and determines
 // D11 compatibility.
 func CheckRelease(module string) (*ReleaseInfo, error) {
+	if info, ok := checkReleaseViaDrupAPI(module); ok {
+		return info, nil
+	}
 	url := fmt.Sprintf(releaseBaseURL, module)
 	resp, err := doWithRetry(func() (*http.Response, error) {
 		return HTTPClient.Get(url)
@@ -742,6 +745,9 @@ func curateReleases(rh *releaseHistoryFull, coreVersion string) *ReleaseInfoResu
 // Real transport/parse failures are returned as a Go error rather than
 // folded into a status string.
 func ModuleReleaseInfo(module, coreVersion string) (*ReleaseInfoResult, error) {
+	if res, ok := moduleReleaseInfoViaDrupAPI(module, coreVersion); ok {
+		return res, nil
+	}
 	// The versioned endpoint only exposes the historical 8.x/9.x branch for
 	// Drupal 10 and 11. Use the current feed, then apply the Composer
 	// compatibility constraint locally so ^10.3 || ^11 includes every 11.x.
@@ -795,6 +801,9 @@ func MajorFromVersion(version string) int {
 
 // UpgradePath finds the recommended version for target Drupal major.
 func UpgradePath(module, currentDrupal, targetDrupal string) (*UpgradeRecommendation, error) {
+	if rec, ok := upgradePathViaDrupAPI(module, targetDrupal); ok {
+		return rec, nil
+	}
 	rec := &UpgradeRecommendation{
 		Module:       module,
 		Alternatives: []Release{},
