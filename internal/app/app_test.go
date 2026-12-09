@@ -90,3 +90,20 @@ func TestRun_UpgradeCoreInUsage(t *testing.T) {
 		t.Errorf("usage output should mention 'upgrade-core', got: %s", output)
 	}
 }
+
+func TestRun_TestBackupRestore_ArgIndexing(t *testing.T) {
+	dir := t.TempDir()
+
+	// 3 args (missing --confirm at index 3) must fail with usage.
+	err := Run([]string{"test-backup-restore", dir, "--confirm"})
+	if err == nil || !strings.Contains(err.Error(), "usage:") {
+		t.Fatalf("expected usage error for missing backup-id, got: %v", err)
+	}
+
+	// 4 args (<path> <backup-id> --confirm) must pass backup-id to RunTestBackupRestore,
+	// failing on missing backup rather than argument usage.
+	err = Run([]string{"test-backup-restore", dir, "backup-123", "--confirm"})
+	if err == nil || strings.Contains(err.Error(), "usage:") {
+		t.Fatalf("expected backup lookup error (not usage) for valid 4-arg call, got: %v", err)
+	}
+}

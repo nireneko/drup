@@ -99,7 +99,7 @@ func Run(args []string) error {
 	case "test-backup-list":
 		return RunTestBackupList(args[1:])
 	case "test-backup-restore":
-		if len(args) < 3 || args[2] != "--confirm" {
+		if len(args) < 4 || args[3] != "--confirm" {
 			return fmt.Errorf("usage: drup test-backup-restore <path> <backup-id> --confirm")
 		}
 		return RunTestBackupRestore(args[1], args[2])
