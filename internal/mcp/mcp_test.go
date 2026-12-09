@@ -515,8 +515,8 @@ func TestServer_PostWireUpCountIs43(t *testing.T) {
 	if !ok {
 		t.Fatal("missing tools array in result")
 	}
-	if len(tools) != 45 {
-		t.Errorf("post-wire-up tool count = %d, want 45 (41 default + 4 backup)", len(tools))
+	if len(tools) != 47 {
+		t.Errorf("post-wire-up tool count = %d, want 47 (43 default + 4 backup)", len(tools))
 	}
 }
 
