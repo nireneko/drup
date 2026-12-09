@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nireneko/drup/internal/coreupgrade"
-	"github.com/nireneko/drup/internal/drupapi"
 	"github.com/nireneko/drup/internal/drupalorg"
+	"github.com/nireneko/drup/internal/drupapi"
 	"github.com/nireneko/drup/internal/envdetect"
 	"github.com/nireneko/drup/internal/semver"
 	"os"
@@ -121,10 +121,10 @@ func realHandleContribUpgradeHistory(args json.RawMessage) (json.RawMessage, err
 	if err != nil {
 		if errors.Is(err, drupapi.ErrNoAPIKey) {
 			return json.Marshal(map[string]any{
-				"status":  "unavailable",
-				"reason":  "drup_api key not configured; run 'drup auth set-key drup_api' to enable upgrade history",
-				"module":  params.Module,
-				"total":   0,
+				"status":   "unavailable",
+				"reason":   "drup_api key not configured; run 'drup auth set-key drup_api' to enable upgrade history",
+				"module":   params.Module,
+				"total":    0,
 				"upgrades": []any{},
 			})
 		}
