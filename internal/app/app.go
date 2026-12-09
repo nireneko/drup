@@ -115,6 +115,8 @@ func Run(args []string) error {
 		return RunCleanup(os.Stdout, args[1:])
 	case "checkpoint-commit":
 		return RunCheckpointCommit(args[1:])
+	case "auth":
+		return RunAuth(args[1:])
 	default:
 		return fmt.Errorf("unknown command %q — run 'drup help' for available commands", args[0])
 	}
@@ -150,6 +152,7 @@ Commands:
 	 test-backup-delete <p> <id> Delete a testing backup after success
   cleanup <path>        Post-validation cleanup (remove upgrade_status)
   checkpoint-commit     Publish a run-bound, independently validated diff
+  auth <subcommand>     Manage API credentials in ~/.config/drup/credentials.json
   version               Print version
   help                  Show this help message
 

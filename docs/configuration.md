@@ -35,6 +35,24 @@ The self-update backup location is separate and historical:
 
 Do not mistake it for project backup state.
 
+## Global credentials
+
+API credentials (for example `drup_api`) are stored globally per user at:
+
+```text
+~/.config/drup/credentials.json
+```
+
+The file is written atomically with `0600` permissions and managed with:
+
+```bash
+drup auth set-key drup_api --stdin
+drup auth status
+drup auth remove drup_api
+```
+
+Never store API keys inside `<project>/.drup/config.json`.
+
 ## Project configuration
 
 Optional project configuration lives at:
