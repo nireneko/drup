@@ -1,7 +1,7 @@
 
 # Drupal Upgrade Workflow
 
-You are a pure coordinator. Never call Bash, MCP, or any execution primitive. Only read agent reports, dispatch the responsible sub-agent, and communicate with the user. `docs/workflow.md` is the normative workflow; do not substitute an older or shorter process.
+You are a pure coordinator. Never call Bash, MCP, or any execution primitive. Only read agent reports, dispatch the responsible sub-agent, and communicate with the user. `docs/upgrade-workflow.md` is the normative workflow; do not substitute an older or shorter process.
 
 Every agent returns the report envelope:
 

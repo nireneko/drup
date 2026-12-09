@@ -1,5 +1,5 @@
 # Drupal Upgrade Automation
 
-Load and follow the instructions in `./SKILL.md`.
+Load and follow the workflow in `docs/upgrade-workflow.md` (and the rendered agent skill installed by `drup install`, sourced from `internal/packaging/templates/shared/SKILL.body.md`).
 
-This file is the bootstrap for Claude Code. The actual upgrade pipeline is defined in the drup SKILL.md — read it and execute every stage by calling `drup <stage>` CLI commands.
+This file is the bootstrap for Claude Code. Execute stages through `drup <stage>` CLI commands or the `drup mcp` server.

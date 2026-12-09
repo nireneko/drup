@@ -51,5 +51,8 @@ The `test-` prefix is historical. These commands are real local recovery operati
 | `drup uninstall [--dry-run\|--force]` | Remove drup-managed assets and MCP registration. |
 | `drup init` | Initialize a Drupal project for upgrade automation. |
 | `drup upgrade` | Self-update the binary. |
+| `drup auth set-key <provider> [--base-url=URL] [--stdin]` | Store an API key in `~/.config/drup/credentials.json` (`0600`). |
+| `drup auth status` | Show configured credential providers without revealing secrets. |
+| `drup auth remove <provider>` | Remove a stored provider credential. |
 
 MCP schemas, effects, and guards are generated from `ToolSpec`; use [`mcp-tools.md`](mcp-tools.md) or the server’s `tools/list` response for agent-facing details.

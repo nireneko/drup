@@ -441,7 +441,7 @@ Every tool below documents: **Purpose · Returns · Prerequisites · Side-effect
 - **Never touches contrib**: composer owns `modules/contrib`, so an in-place edit there is discarded on the next `composer install`. Use `create_patch` and `apply_patch` for contrib.
 - **Red flag**: an extension reported under `needs_attention` has no `core_version_requirement` at all — it still uses the removed `core:` key, and where to insert the replacement is a judgement call left to a human.
 
-### 5.23 `module_release_info`
+### 5.26 `module_release_info`
 
 - **Purpose**: Curated release list and maintenance status for a contrib module — combines project-level `maintenance_status` with per-release derived fields (`insecure`, `security_covered`) from the release-history feed. Complements `contrib_check` (has-D11-branch?) and `contrib_upgrade_path` (which version to install?) with the full curated picture.
 - **Returns**: `{ status, module, found, maintenance_status, core_version_filter, message, suggestion, releases: [{version, tag, core_compatibility, release_type: [...], insecure, security_covered, date}, ...] }`
@@ -451,7 +451,7 @@ Every tool below documents: **Purpose · Returns · Prerequisites · Side-effect
 - **Error signals**: unknown module → `status: "not_found"` (NOT a JSON-RPC error, same convention as `contrib_check`); invalid `module_machine_name` or an unparseable `core_version` → JSON-RPC error before the Drupal.org call.
 - **Red flag**: assuming an empty `releases[]` always means "unknown module" — check `status`; `no_releases_found` means the project exists but has nothing published (or nothing matching the filter).
 
-### 5.24 `session_open`
+### 5.27 `session_open`
 
 - **Purpose**: Resolve `project_path` to its canonical Drupal project root (symlinks followed, no `..`, marker-checked) and bind a session to it for the rest of the server process's lifetime. Call this once before any guarded mutating tool.
 - **Returns**: `{ session_active: true, root: <resolved absolute path> }`
@@ -460,7 +460,7 @@ Every tool below documents: **Purpose · Returns · Prerequisites · Side-effect
 - **Error signals**: symlink resolution or marker-check failure returns an error before any session is bound.
 - **Red flag**: calling a guarded mutating tool (`apply_patch`, `core_upgrade_apply`, `composer_require`, `create_patch`, `cleanup`, `patch_rollback`, `custom_compat_fix`, `contrib_compat_patch`, `contrib_allow_lenient`, `test_backup_restore`, `test_backup_delete`, `restore_recover`, or `upgrade_scan`'s nested install) without an open, matching session — it is refused or forced into dry-run depending on the tool's guard partition.
 
-### 5.25 `pipeline_status`
+### 5.28 `pipeline_status`
 
 - **Purpose**: Read-only summary of the project's mutation audit ledger: per-tool call counts, total mutations, and remaining mutation-cap headroom for whichever window currently applies (per-session if a matching session is bound, otherwise per-day).
 - **Returns**: `{ per_tool_counts: {<tool>: <int>, ...}, total_mutations: <int>, remaining_cap: <int> }`
@@ -469,7 +469,7 @@ Every tool below documents: **Purpose · Returns · Prerequisites · Side-effect
 - **Error signals**: a project with no ledger yet still returns zero counts and the full cap, never an error.
 - **Red flag**: assuming `remaining_cap` reflects a global cap — it is scoped to a session window when one is bound, otherwise to the current day.
 
-### 5.26 `operation_reconcile`
+### 5.29 `operation_reconcile`
 
 - **Purpose**: Resolve a mutation with durable `unknown` outcome using an observable file already present below `project_path`.
 - **Inputs**: `project_path`, an active matching `run_id`, the original mutation's `request_id`, and a project-relative `evidence_path` to an existing regular file. A client-supplied success boolean is never accepted as evidence.
@@ -477,7 +477,7 @@ Every tool below documents: **Purpose · Returns · Prerequisites · Side-effect
 - **Side-effects**: records the observed evidence and confirmed response in `.drup/operations.v1.json`; it does not rerun the original mutation.
 - **Red flag**: guessing that a timeout failed. A timeout or cancellation can occur after the effect; inspect a real artifact first, then reconcile it. If evidence is absent, preserve `unknown` and stop.
 
-### 5.27 Run-state workflow tools
+### 5.30 Run-state workflow tools
 
 - **`run_create`** creates one active run for the canonical root at `git_safety`; it rejects a second active or blocked run for that root.
 - **`run_status`** returns the persisted phase, `allowed_actions`, safe evidence hashes/summaries, and pending-human recovery state. It is the only source of truth after restart.
@@ -485,6 +485,18 @@ Every tool below documents: **Purpose · Returns · Prerequisites · Side-effect
 - **`run_confirm`** records the explicit `core_upgrade` or `restore` confirmation required by the corresponding guarded mutation.
 - **`run_block`** persists a safe reason and recovery target, leaving only `resolve_block` as the next action; **`run_abandon`** finishes the run without deleting evidence or backups.
 - **Red flag**: advancing from agent prose or stdout. If `run_status` does not advertise an action, the tool must not be called.
+
+### 5.31 `contrib_upgrade_history`
+
+- **Purpose**: Query historical community upgrade reports for a contrib module from `drup-api.nireneko.com` (read-only).
+- **Inputs**: `module_machine_name`; optional `from_core` and `to_core` filters.
+- **Side-effects**: none.
+
+### 5.32 `contrib_report_upgrade`
+
+- **Purpose**: Submit an anonymized contrib module upgrade outcome (`success` or `failure`) to `drup-api.nireneko.com` for community compatibility tracking.
+- **Inputs**: `module_machine_name`, `from_core`, `to_core`, `outcome`; optional `from_version`, `to_version`, `notes`.
+- **Side-effects**: sends a `POST` request to the configured `drup_api` endpoint when an API key or public endpoint is reachable.
 
 ---
 
