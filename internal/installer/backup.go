@@ -1,17 +1,16 @@
 package installer
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/nireneko/drup/internal/backup"
 )
 
 // maxBackups is the maximum number of config backups to retain.
@@ -61,7 +60,7 @@ func BackupConfig(configDirPath string) error {
 	backupName := dirBackupPrefix + timestamp + dirBackupSuffix
 	backupPath := filepath.Join(bDir, backupName)
 
-	if err := createTarGz(backupPath, configDirPath); err != nil {
+	if err := backup.ArchiveDir(configDirPath, backupPath, nil); err != nil {
 		os.Remove(backupPath)
 		return fmt.Errorf("create backup: %w", err)
 	}
@@ -128,69 +127,6 @@ func backupFileSlug(path string) string {
 	return base
 }
 
-func createTarGz(outputPath, sourceDir string) error {
-	outFile, err := os.Create(outputPath)
-	if err != nil {
-		return err
-	}
-	defer outFile.Close()
-
-	gzWriter := gzip.NewWriter(outFile)
-	defer gzWriter.Close()
-
-	tarWriter := tar.NewWriter(gzWriter)
-	defer tarWriter.Close()
-
-	return filepath.Walk(sourceDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
-		// Create relative path for tar entry.
-		relPath, err := filepath.Rel(sourceDir, path)
-		if err != nil {
-			return err
-		}
-		if relPath == "." {
-			return nil
-		}
-		// Symlinks are stored as links; sockets, devices and pipes have no
-		// meaningful content to archive.
-		var linkTarget string
-		if info.Mode()&os.ModeSymlink != 0 {
-			linkTarget, err = os.Readlink(path)
-			if err != nil {
-				return err
-			}
-		} else if !info.IsDir() && !info.Mode().IsRegular() {
-			return nil
-		}
-
-		header, err := tar.FileInfoHeader(info, linkTarget)
-		if err != nil {
-			return err
-		}
-		header.Name = relPath
-
-		if err := tarWriter.WriteHeader(header); err != nil {
-			return err
-		}
-
-		if info.IsDir() || linkTarget != "" {
-			return nil
-		}
-
-		file, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-
-		_, err = io.Copy(tarWriter, file)
-		return err
-	})
-}
-
 // listBackups returns every backup in bDir matching prefix/suffix, oldest first.
 // Timestamped names sort chronologically.
 func listBackups(bDir, prefix, suffix string) []string {
@@ -229,7 +165,7 @@ func isIdentical(sourceDir, backupPath string) bool {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	if err := extractTarGz(backupPath, tmpDir); err != nil {
+	if err := backup.Extract(backupPath, tmpDir); err != nil {
 		return false
 	}
 
@@ -251,81 +187,6 @@ func hashDir(dir string) string {
 		return nil
 	})
 	return fmt.Sprintf("%x", h.Sum(nil))
-}
-
-func extractTarGz(archivePath, destDir string) error {
-	f, err := os.Open(archivePath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	gzReader, err := gzip.NewReader(f)
-	if err != nil {
-		return err
-	}
-	defer gzReader.Close()
-
-	tarReader := tar.NewReader(gzReader)
-	for {
-		header, err := tarReader.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		name := filepath.Clean(filepath.FromSlash(header.Name))
-		if filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("archive path escape: %s", header.Name)
-		}
-		target := filepath.Join(destDir, name)
-		root := filepath.Clean(destDir)
-		if target != root && !strings.HasPrefix(target, root+string(filepath.Separator)) {
-			return fmt.Errorf("archive path escape: %s", header.Name)
-		}
-		if header.Typeflag != tar.TypeDir && header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeSymlink {
-			return fmt.Errorf("unsupported archive entry: %s", header.Name)
-		}
-
-		switch header.Typeflag {
-		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			// Recreate links only when they stay inside the extraction root, so
-			// a later entry cannot be written through a link into the system.
-			link := filepath.FromSlash(header.Linkname)
-			if filepath.IsAbs(link) {
-				return fmt.Errorf("archive symlink escape: %s -> %s", header.Name, header.Linkname)
-			}
-			resolved := filepath.Clean(filepath.Join(filepath.Dir(target), link))
-			if resolved != root && !strings.HasPrefix(resolved, root+string(filepath.Separator)) {
-				return fmt.Errorf("archive symlink escape: %s -> %s", header.Name, header.Linkname)
-			}
-			if err := os.Symlink(link, target); err != nil {
-				return err
-			}
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			outFile, err := os.Create(target)
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(outFile, tarReader); err != nil {
-				outFile.Close()
-				return err
-			}
-			outFile.Close()
-		}
-	}
-	return nil
 }
 
 func pruneBackups(bDir, prefix, suffix string, keep int) {

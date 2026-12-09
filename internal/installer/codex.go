@@ -26,9 +26,7 @@ var codexAgentNames = []string{
 func (a *CodexAdapter) ID() string { return "codex" }
 
 func (a *CodexAdapter) Detect() bool {
-	dir := filepath.Join(a.HomeDir, ".codex")
-	_, err := os.Stat(dir)
-	return err == nil
+	return dirExists(filepath.Join(a.HomeDir, ".codex"))
 }
 
 func (a *CodexAdapter) SkillsDir() string {
@@ -49,27 +47,15 @@ func (a *CodexAdapter) CommandsDir() string {
 }
 
 func (a *CodexAdapter) WriteSkill(name, content string) error {
-	dir := filepath.Join(a.SkillsDir(), name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644)
+	return writeSkillFile(a.SkillsDir(), name, content)
 }
 
 func (a *CodexAdapter) WriteAgent(name, content string) error {
-	dir := a.AgentsDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644)
+	return writeDirFile(a.AgentsDir(), name, content)
 }
 
 func (a *CodexAdapter) WriteCommand(name, content string) error {
-	dir := a.CommandsDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644)
+	return writeDirFile(a.CommandsDir(), name, content)
 }
 
 func (a *CodexAdapter) RenderMCPConfig(snippet string) (string, error) {
@@ -112,24 +98,11 @@ func (a *CodexAdapter) RenderMCPConfig(snippet string) (string, error) {
 }
 
 func (a *CodexAdapter) WriteMCPConfig(content string) error {
-	merged, err := a.RenderMCPConfig(content)
-	if err != nil {
-		return err
-	}
-	return writeAtomic(a.MCPConfigPath(), []byte(merged))
+	return writeMCPConfig(a.RenderMCPConfig, a.MCPConfigPath(), content)
 }
 
 func (a *CodexAdapter) RemoveSkill(name string, dryRun bool) (string, error) {
-	dir := filepath.Join(a.SkillsDir(), name)
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		return "", nil
-	}
-	if !dryRun {
-		if err := os.RemoveAll(dir); err != nil {
-			return "", err
-		}
-	}
-	return dir, nil
+	return removeSkillDir(a.SkillsDir(), name, dryRun)
 }
 
 func (a *CodexAdapter) RemoveAgent(name string, dryRun bool) (string, error) {
@@ -139,38 +112,11 @@ func (a *CodexAdapter) RemoveAgent(name string, dryRun bool) (string, error) {
 	if strings.HasSuffix(name, ".md") {
 		names = append(names, strings.TrimSuffix(name, ".md")+".toml")
 	}
-	var matches []string
-	for _, candidate := range names {
-		found, err := filepath.Glob(filepath.Join(a.AgentsDir(), candidate))
-		if err != nil {
-			return "", err
-		}
-		matches = append(matches, found...)
-	}
-	if len(matches) == 0 {
-		return "", nil
-	}
-	if !dryRun {
-		for _, match := range matches {
-			if err := os.Remove(match); err != nil {
-				return "", err
-			}
-		}
-	}
-	return matches[0], nil
+	return removeGlobFiles(a.AgentsDir(), names, dryRun)
 }
 
 func (a *CodexAdapter) RemoveCommand(name string, dryRun bool) (string, error) {
-	path := filepath.Join(a.CommandsDir(), name)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return "", nil
-	}
-	if !dryRun {
-		if err := os.Remove(path); err != nil {
-			return "", err
-		}
-	}
-	return path, nil
+	return removeGlobFiles(a.CommandsDir(), []string{name}, dryRun)
 }
 
 func (a *CodexAdapter) RemoveMCPConfig(dryRun bool) (string, error) {

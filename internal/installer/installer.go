@@ -1,7 +1,10 @@
 package installer
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/nireneko/drup/internal/atomicfile"
 )
@@ -48,6 +51,144 @@ type AgentAdapter interface {
 
 func writeAtomic(path string, content []byte) error {
 	return atomicfile.WriteFile(path, content, 0o600)
+}
+
+func dirExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func writeSkillFile(skillsDir, name, content string) error {
+	dir := filepath.Join(skillsDir, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644)
+}
+
+func writeDirFile(dir, name, content string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644)
+}
+
+func removeSkillDir(skillsDir, name string, dryRun bool) (string, error) {
+	dir := filepath.Join(skillsDir, name)
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		return "", nil
+	}
+	if !dryRun {
+		if err := os.RemoveAll(dir); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
+func removeGlobFiles(dir string, patterns []string, dryRun bool) (string, error) {
+	var matches []string
+	for _, p := range patterns {
+		found, err := filepath.Glob(filepath.Join(dir, p))
+		if err != nil {
+			return "", err
+		}
+		matches = append(matches, found...)
+	}
+	if len(matches) == 0 {
+		return "", nil
+	}
+	if !dryRun {
+		for _, match := range matches {
+			if err := os.Remove(match); err != nil {
+				return "", err
+			}
+		}
+	}
+	return matches[0], nil
+}
+
+func renderJSONMCPConfig(configPath, sectionKey, snippet string) (string, error) {
+	var config map[string]any
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return "", fmt.Errorf("read %s: %w", configPath, err)
+		}
+		config = make(map[string]any)
+	} else if err := json.Unmarshal(data, &config); err != nil {
+		return "", fmt.Errorf("corrupt config %s: %w", configPath, err)
+	}
+
+	var snippetVal any
+	if err := json.Unmarshal([]byte(snippet), &snippetVal); err != nil {
+		return "", fmt.Errorf("invalid MCP snippet: %w", err)
+	}
+
+	section, ok := config[sectionKey].(map[string]any)
+	if !ok {
+		section = make(map[string]any)
+	}
+	section["drup"] = snippetVal
+	config[sectionKey] = section
+
+	merged, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal merged config: %w", err)
+	}
+	return string(merged), nil
+}
+
+func writeMCPConfig(render func(string) (string, error), configPath, content string) error {
+	merged, err := render(content)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(configPath, []byte(merged))
+}
+
+func removeJSONMCPConfig(configPath, sectionKey string, removeIfEmpty, dryRun bool) (string, error) {
+	if _, err := os.Stat(configPath); os.IsNotExist(err) {
+		return "", nil
+	}
+	if dryRun {
+		return configPath, nil
+	}
+
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", configPath, err)
+	}
+
+	var config map[string]any
+	if err := json.Unmarshal(data, &config); err != nil {
+		return "", fmt.Errorf("corrupt config %s: %w", configPath, err)
+	}
+
+	section, ok := config[sectionKey].(map[string]any)
+	if !ok {
+		return "", nil
+	}
+	delete(section, "drup")
+	if len(section) == 0 {
+		delete(config, sectionKey)
+	}
+
+	if removeIfEmpty && len(config) == 0 {
+		if err := os.Remove(configPath); err != nil {
+			return "", err
+		}
+		return configPath, nil
+	}
+
+	updated, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal updated config: %w", err)
+	}
+	if err := writeAtomic(configPath, updated); err != nil {
+		return "", err
+	}
+	return configPath, nil
 }
 
 // DetectAgents returns all detected agent adapters.

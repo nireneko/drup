@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/nireneko/drup/internal/backup"
 )
 
 func TestDetectAgents_Claude(t *testing.T) {
@@ -1854,8 +1856,8 @@ func TestBackupConfig_PreservesSymlinks(t *testing.T) {
 	}
 
 	dest := t.TempDir()
-	if err := extractTarGz(backups[0], dest); err != nil {
-		t.Fatalf("extractTarGz error: %v", err)
+	if err := backup.Extract(backups[0], dest); err != nil {
+		t.Fatalf("backup.Extract error: %v", err)
 	}
 	info, err := os.Lstat(filepath.Join(dest, "alias.md"))
 	if err != nil {
@@ -1873,11 +1875,11 @@ func TestExtractTarGz_RejectsEscapingSymlink(t *testing.T) {
 	}
 
 	archive := filepath.Join(t.TempDir(), "backup.tar.gz")
-	if err := createTarGz(archive, srcDir); err != nil {
-		t.Fatalf("createTarGz error: %v", err)
+	if err := backup.ArchiveDir(srcDir, archive, nil); err != nil {
+		t.Fatalf("backup.ArchiveDir error: %v", err)
 	}
 
-	err := extractTarGz(archive, t.TempDir())
+	err := backup.Extract(archive, t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "symlink escape") {
 		t.Errorf("error = %v, want a symlink escape rejection", err)
 	}

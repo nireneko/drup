@@ -338,7 +338,9 @@ func verifyDump(path string) error {
 	return nil
 }
 
-func archive(root, dest, excluded string) error {
+// ArchiveDir writes a gzipped tar archive of root to dest, skipping entries
+// for which skip returns true (when non-nil).
+func ArchiveDir(root, dest string, skip func(path string, info os.FileInfo) bool) error {
 	f, err := os.Create(dest)
 	if err != nil {
 		return err
@@ -352,18 +354,11 @@ func archive(root, dest, excluded string) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if path == excluded || strings.HasPrefix(path, excluded+string(filepath.Separator)) {
+		if skip != nil && skip(path, info) {
 			if info.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
-		}
-		// Skip trees a package manager can rebuild. Archiving vendor/ and
-		// web/core/ pushed a single backup past 4 GB, which makes taking one
-		// before every risky step impractical. composer.lock and
-		// package-lock.json travel with the backup, so they are restorable.
-		if info.IsDir() && isRegenerableDir(root, path, info.Name()) {
-			return filepath.SkipDir
 		}
 		rel, _ := filepath.Rel(root, path)
 		if rel == "." {
@@ -381,7 +376,13 @@ func archive(root, dest, excluded string) error {
 			h.Name = filepath.ToSlash(rel)
 			return tw.WriteHeader(h)
 		}
-		h, _ := tar.FileInfoHeader(info, "")
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return nil
+		}
+		h, hdrErr := tar.FileInfoHeader(info, "")
+		if hdrErr != nil {
+			return hdrErr
+		}
 		h.Name = filepath.ToSlash(rel)
 		if err := tw.WriteHeader(h); err != nil {
 			return err
@@ -399,7 +400,21 @@ func archive(root, dest, excluded string) error {
 	})
 }
 
-func extract(src, dest string) error {
+func archive(root, dest, excluded string) error {
+	return ArchiveDir(root, dest, func(path string, info os.FileInfo) bool {
+		if path == excluded || strings.HasPrefix(path, excluded+string(filepath.Separator)) {
+			return true
+		}
+		// Skip trees a package manager can rebuild. Archiving vendor/ and
+		// web/core/ pushed a single backup past 4 GB, which makes taking one
+		// before every risky step impractical. composer.lock and
+		// package-lock.json travel with the backup, so they are restorable.
+		return info.IsDir() && isRegenerableDir(root, path, info.Name())
+	})
+}
+
+// Extract unpacks a gzipped tar archive into dest, rejecting path and symlink escapes.
+func Extract(src, dest string) error {
 	f, err := os.Open(src)
 	if err != nil {
 		return err
@@ -471,6 +486,8 @@ func extract(src, dest string) error {
 		}
 	}
 }
+
+func extract(src, dest string) error { return Extract(src, dest) }
 func gzipFile(src, dest string) error {
 	in, err := os.Open(src)
 	if err != nil {
