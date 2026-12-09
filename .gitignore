@@ -34,6 +34,7 @@ dist/
 # Agent tooling metadata
 .atl/
 .pi/
+graphify-out/
 
 # Engram local runtime state
 .engram/engram.db
